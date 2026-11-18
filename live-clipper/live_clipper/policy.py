@@ -31,7 +31,7 @@ PRESETS = {
              "min_virality": 40, "review_level": 2},
 }
 DEFAULT = {"preset": "moderate", **PRESETS["moderate"], "themes": {t: 1.0 for t in THEMES}, "streamers": {},
-           "explore": 0.1}
+           "explore": 0.1, "require_judge": True}
 
 
 def normalize(p: dict | None) -> dict:
@@ -40,7 +40,7 @@ def normalize(p: dict | None) -> dict:
         return out
     if p.get("preset") in PRESETS:
         out.update(copy.deepcopy(PRESETS[p["preset"]]), preset=p["preset"])
-    for k in ("profanity", "min_virality", "explore", "preset", "review_level"):
+    for k in ("profanity", "min_virality", "explore", "preset", "review_level", "require_judge"):
         if k in p:
             out[k] = p[k]
     out["categories"].update({k: v for k, v in (p.get("categories") or {}).items() if k in CATEGORIES and v in ACTIONS and (v != "blur" or k in BLURRABLE)})
@@ -104,6 +104,8 @@ def decide(policy: dict, clip: dict) -> dict:
             action, _ = "block", reasons.append(f"{CATEGORIES.get(cat, cat)}: {info.get('evidence', '')}")
         elif lvl >= p["review_level"] and rule != "allow" and action != "block":
             action, _ = "review", reasons.append(f"возможно {CATEGORIES.get(cat, cat)}: {info.get('evidence', '')}")
+    if action == "allow" and p["require_judge"] and not judge:
+        action, _ = "review", reasons.append("ИИ-судья не подключён: кадр не проверен на 18+, рекламу и музыку")
     if safety.get("profanity") and p["profanity"] == "block":
         action, _ = "block", reasons.append(f"мат в речи ({safety['profanity']})")
     virality = judge.get("virality")

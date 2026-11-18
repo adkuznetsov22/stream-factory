@@ -41,6 +41,7 @@ async def main():
         a = app_mod.App(s)
         auto = a.store.add_target(kind="telegram", name="auto", config={"chat_id": "a"}, enabled=1, mode="auto",
                                   daily_limit=2, min_score=8, min_interval_min=0)
+        a.store.update_target(auto, policy={"require_judge": False, "explore": 0})
         manual = a.store.add_target(kind="telegram", name="manual", config={"chat_id": "m"}, enabled=1,
                                     mode="manual", daily_limit=10, min_score=0, min_interval_min=0)
         low = make_clip(a, "buster", 5)
@@ -100,3 +101,35 @@ async def main():
 
 
 asyncio.run(main())
+
+
+def test_require_judge():
+    from live_clipper import policy
+    clip = {"login": "buster", "score": 20, "safety": {"categories": {}, "profanity": 0}, "judge": None}
+    assert policy.decide(None, clip)["action"] == "review"
+    assert policy.decide({"require_judge": False}, clip)["action"] == "allow"
+    assert policy.decide(None, {**clip, "judge": {"virality": 80}})["action"] == "allow"
+    print("ok: require_judge")
+
+
+def test_titles():
+    from live_clipper.titles import fallback
+    t = fallback("Jolygames", "Кстати, неизвестно будет ли она полностью раздеваться. Слушайте, ну можете ей еще чьи выдать?")
+    assert t["overlay"][-1] not in "чьи", t
+    assert "раздеваться" not in t["overlay"].lower()
+    assert t["overlay"][0].isupper()
+    assert fallback("X", "")["overlay"] == "X в GTA 6"
+    print("ok: titles")
+
+
+test_require_judge()
+test_titles()
+
+
+def test_clean_hyphen():
+    from live_clipper.titles import clean
+    assert clean("А из -под трога") == "А из-под трога"
+    print("ok: hyphen")
+
+
+test_clean_hyphen()

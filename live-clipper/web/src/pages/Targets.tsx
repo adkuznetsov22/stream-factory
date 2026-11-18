@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { CheckCircle2, Plus, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
+import { CheckCircle2, Plus, Send, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
 import { KIND_LABEL, ago, api, clock, useApi, type Kind } from "../api";
 import PolicyEditor from "./Policy";
-import { Badge, Button, Card, Field, Input, PageHeader, Segmented, Select, Textarea, Toggle, useAction } from "../ui";
+import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Select, Textarea, Toggle, useAction } from "../ui";
 
 const LABEL: Record<string, [string, string]> = {
   bot_token: ["Токен бота", "@BotFather → /newbot → скопировать токен"], chat_id: ["Канал", "@username канала или числовой id -100…; бот должен быть админом с правом «Публикация сообщений»"],
@@ -83,6 +83,11 @@ export default function Targets() {
   return <>
     <PageHeader title="Площадки" hint="Площадка включается только после успешной проверки прав. Одна и та же платформа может быть подключена несколько раз (несколько каналов)."
       right={<div className="flex gap-2">{(["telegram", "vk", "youtube"] as Kind[]).map((k) => <Button key={k} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>} />
+    {data && !data.targets.length && <Card><Empty icon={<Send className="size-8" />} title="Пока нет ни одной площадки">
+      Клипы уже собираются и ждут в разделе «Клипы», но публиковать их некуда. Выберите, с чего начать: самый быстрый старт — Telegram (канал и бот за 2 минуты).
+      <div className="mt-4 flex flex-wrap justify-center gap-2">{(["telegram", "vk", "youtube"] as Kind[]).map((k) => <Button key={k} variant={k === "telegram" ? "primary" : "default"} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>
+      <div className="mt-4 space-y-1.5 text-left text-xs">{(["telegram", "vk", "youtube"] as Kind[]).map((k) => <div key={k}><b>{KIND_LABEL[k]}.</b> {HELP[k]}</div>)}</div>
+    </Empty></Card>}
     <div className="space-y-5">{data?.targets.map((t: any) => <TargetCard key={t.id + ":" + (t.checked_at ?? 0) + ":" + t.enabled} t={t} fields={data.fields[t.kind]} meta={data.policy} onChange={reload} />)}</div>
   </>;
 }

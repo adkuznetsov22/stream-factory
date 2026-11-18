@@ -1,6 +1,6 @@
-import { Field, Segmented, Select } from "../ui";
+import { Field, Segmented, Select, Toggle } from "../ui";
 
-type P = { preset: string; profanity: string; categories: Record<string, string>; themes: Record<string, number>; min_virality: number; review_level: number; explore: number; streamers: Record<string, number> };
+type P = { preset: string; profanity: string; categories: Record<string, string>; themes: Record<string, number>; min_virality: number; review_level: number; explore: number; require_judge?: boolean; streamers: Record<string, number> };
 type Meta = { categories: Record<string, string>; themes: Record<string, string>; presets: Record<string, any> };
 const ACT = [{ value: "allow", label: "пропускать" }, { value: "review", label: "на одобрение" }, { value: "block", label: "блокировать" }];
 
@@ -17,6 +17,8 @@ export default function PolicyEditor({ value, meta, onChange }: { value: P; meta
       <Field label={`Мин. виральность: ${value.min_virality}`} hint="Оценка ИИ-судьи 0–100; без судьи считается по баллу детектора.">
         <input type="range" min={0} max={90} step={5} value={value.min_virality} onChange={(e) => set({ min_virality: +e.target.value })} className="w-full" /></Field>
     </div>
+    <Toggle checked={value.require_judge !== false} onChange={(v) => set({ require_judge: v })}
+      label={<span>Без ИИ-судьи не публиковать автоматически <span className="text-xs text-muted">— такие клипы ждут вашего одобрения (кадр не проверен на 18+ и рекламу)</span></span>} />
     <Field label="Когда отправлять на одобрение" hint="ИИ ставит каждому риску уровень: 1 — сомнительно, 2 — есть, 3 — явно.">
       <Segmented value={String(value.review_level)} onChange={(v) => set({ review_level: +v })} options={[{ value: "1", label: "при любом сомнении" }, { value: "2", label: "только если риск точно есть" }]} />
     </Field>
