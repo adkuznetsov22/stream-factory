@@ -1,44 +1,32 @@
-# Stream Factory Architecture
+# Архитектура Stream Factory
 
-## Overview
-- **backend/**: FastAPI service exposing `/ping` plus `/api/accounts` (GET/POST). Reads configuration from environment via `pydantic-settings`. Uses SQLAlchemy async engine + Alembic migrations (`alembic/`).
-- **frontend/**: Next.js (TypeScript, App Router) "Аккаунты" экран с табами платформ, поиском, карточками аккаунтов и модалкой добавления.
-- **infra**: `docker-compose.yml` orchestrates PostgreSQL, backend, and frontend with healthchecks, shared network, and a persistent Postgres volume.
+## Компоненты
+- **backend** (FastAPI) — REST API, планировщики (single-leader через Postgres advisory locks), watchdog.
+- **worker** (Celery, очередь `pipeline`) — выполняет шаги пайплайна. Redis-семафоры ограничивают параллельность ffmpeg и Whisper, у шагов есть таймауты.
+- **db** (PostgreSQL 16) — данные; **redis** — брокер Celery и семафоры.
+- **frontend** (Next.js) — UI; проксирует API на `BACKEND_URL`.
+- **data/** — общий том `./data` ↔ `/data`: артефакты задач `tasks/<id>/`.
 
-## Local run with Docker
-1. Build and start everything:
-   ```bash
-   docker compose up --build
-   ```
-2. Services:
-   - Backend: http://localhost:8000/ping
-   - Frontend: http://localhost:3000/
-   - Postgres: exposed inside the compose network at `db:5432`.
-
-## Configuration
-- Backend environment variables (prefixed `STREAM_FACTORY_`) can be set in the compose file or an `.env` file (e.g., `STREAM_FACTORY_DATABASE_URL`, `STREAM_FACTORY_ENVIRONMENT`). DB URL is async-compatible (`postgresql+asyncpg://...`).
-- Postgres credentials are set via `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` in `docker-compose.yml`.
-
-## Structure
+## Жизненный цикл
 ```
-backend/
-  app/
-    db.py
-    models.py
-    schemas.py
-    routes_accounts.py
-    main.py
-    settings.py
-  Dockerfile
-  pyproject.toml
-  alembic.ini
-  alembic/
-    versions/
-frontend/
-  app config & source (TypeScript, App Router)
-  Dockerfile
-  package.json
-  next.config.ts
-infra
-  docker-compose.yml
+Источники (YouTube/VK/TikTok/Instagram) → sync → кандидаты
+  → скоринг (virality, DuplicateGuard + SimHash, topic/diversity guard)
+  → модерация или Auto-Approve (дневные лимиты, DecisionLog)
+  → PublishTask → пайплайн (download → ffmpeg → whisper → export profile)
+  → ready_for_publish (MVP gate)
+  → ручной экспорт (Export Package)  |  P01_PUBLISH через PublisherAdapter
+  → метрики опубликованного видео → аналитика скоринга
 ```
+
+## Надёжность
+Pause/resume/cancel с revoke Celery-задач, retry с backoff (fatal vs retryable), идемпотентная публикация, watchdog зависших задач, `visibility_timeout`, бэкапы БД (`services/backup.py`), preflight-проверка `/api/ops/health`.
+
+## Backend
+`app/routes_*.py` — API; `app/services/` — логика (`pipeline_executor`, `publisher_adapter`, `auto_*_service`, `scheduler`, `watchdog_service`, `virality`, `dedupe`/`simhash`); `app/integrations/` — внешние API; `app/worker/` — Celery; `alembic/` — миграции.
+
+## Конфигурация
+Переменные окружения, см. `backend/app/settings.py` и `.env.example`. В `APP_ENV` ≠ `dev` ops-эндпоинты требуют `OPS_API_KEY`.
+
+## Тестирование
+- `make smoke` — пайплайн на `data/sample.mp4` с пресетом SMOKE_MIN, без ключей.
+- `make smoke-real` — реальные YouTube и VK.

@@ -1,4 +1,18 @@
-.PHONY: up down logs migrate preflight smoke smoke-real reset
+.PHONY: help up down logs ps migrate preflight smoke smoke-real reset
+
+help:
+	@echo "make up          - собрать и запустить все сервисы"
+	@echo "make down        - остановить"
+	@echo "make ps          - статус контейнеров"
+	@echo "make logs        - логи backend и worker"
+	@echo "make migrate     - применить миграции БД"
+	@echo "make preflight   - проверка здоровья системы"
+	@echo "make smoke       - E2E без внешних ключей"
+	@echo "make smoke-real  - E2E на живых YouTube/VK (.env.real_test)"
+	@echo "make reset       - удалить все данные (тома)"
+
+ps:
+	docker compose ps
 
 BASE_URL ?= http://localhost:8000
 

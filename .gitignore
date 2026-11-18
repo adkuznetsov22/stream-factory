@@ -5,10 +5,12 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 
-# Environment
-*.env
+# Environment (секреты не коммитим, примеры — *.example)
 .env
-.env.local
+.env.*
+*.env
+!.env.example
+!.env.real_test.example
 
 # Logs
 *.log
@@ -31,11 +33,14 @@ frontend/node_modules/
 dist/
 build/
 
-# Data
+# Data (артефакты пайплайна, бэкапы)
 *.db
 *.sqlite
 uploads/
 files/tasks/
+data/*
+!data/sample.mp4
+backups/
 
 # IDE
 .idea/

@@ -29,6 +29,7 @@ POLL_INTERVAL = int(os.environ.get("POLL_INTERVAL", "5"))
 REAL_PROJECT_ID = os.environ.get("REAL_TEST_PROJECT_ID", "")
 REAL_YT_ACCOUNT = os.environ.get("REAL_TEST_YOUTUBE_ACCOUNT_ID", "")
 REAL_VK_ACCOUNT = os.environ.get("REAL_TEST_VK_ACCOUNT_ID", "")
+REAL_VK_SOURCE_LOGIN = os.environ.get("REAL_TEST_VK_SOURCE_LOGIN", "oldlentach")
 
 SMOKE_TAG = f"real_{int(time.time())}"
 
@@ -131,13 +132,40 @@ def step2_get_or_create_project() -> int:
     return pid
 
 
+def _auto_create_vk_account() -> int | None:
+    """Create a VK social account for smoke testing if none exists."""
+    login = REAL_VK_SOURCE_LOGIN
+    if not login:
+        return None
+    try:
+        acct = POST("/api/accounts", {
+            "platform": "VK",
+            "label": f"SMOKE VK {login}",
+            "handle": f"@{login}",
+            "login": login,
+            "url": f"https://vk.com/{login}",
+        })
+        aid = acct["id"]
+        ok(f"Auto-created VK account #{aid} (@{login})")
+        return aid
+    except SmokeError as e:
+        print(f"  ⚠️  Auto-create VK account failed: {e}")
+        return None
+
+
 def step3_ensure_sources_and_destinations(project_id: int):
     step("3. Ensure sources and destinations")
+    global REAL_VK_ACCOUNT
+
+    # Auto-create VK account if needed
+    if not REAL_VK_ACCOUNT:
+        aid = _auto_create_vk_account()
+        if aid:
+            REAL_VK_ACCOUNT = str(aid)
 
     # Check existing sources
     try:
         sources_data = GET(f"/api/projects/{project_id}/sources")
-        # sources_data could be a list or dict
         existing_sources = sources_data if isinstance(sources_data, list) else sources_data.get("items", [])
     except SmokeError:
         existing_sources = []
@@ -172,7 +200,7 @@ def step3_ensure_sources_and_destinations(project_id: int):
         if added == 0 and not existing_sources:
             fail("No sources configured and no REAL_TEST_*_ACCOUNT_ID env vars set")
 
-    # Check destinations
+    # Ensure at least one destination (VK account)
     try:
         dests = GET(f"/api/projects/{project_id}/destinations")
         dest_list = dests if isinstance(dests, list) else dests.get("items", [])
@@ -182,7 +210,19 @@ def step3_ensure_sources_and_destinations(project_id: int):
     if dest_list:
         ok(f"Project has {len(dest_list)} destinations")
     else:
-        ok("No destinations — will use default on approve")
+        # Auto-add VK destination so approve creates a task
+        if REAL_VK_ACCOUNT:
+            try:
+                POST(f"/api/projects/{project_id}/destinations", {
+                    "platform": "VK",
+                    "social_account_id": int(REAL_VK_ACCOUNT),
+                })
+                ok(f"Auto-added VK destination (account #{REAL_VK_ACCOUNT})")
+            except SmokeError as e:
+                print(f"  ⚠️  Auto-add destination: {e}")
+                ok("No destinations — will use default on approve")
+        else:
+            ok("No destinations — will use default on approve")
 
 
 def step4_sync_sources(project_id: int) -> dict:

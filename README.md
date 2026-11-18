@@ -1,47 +1,68 @@
-# Stream Factory Monorepo
+# Stream Factory
 
-Backend (FastAPI), frontend (Next.js), and infrastructure configured for Docker Compose.
+Фабрика коротких видео: собирает ролики из YouTube / VK / TikTok / Instagram, оценивает «виральность», даёт отмодерировать, обрабатывает (ffmpeg, Whisper) и готовит к публикации — автоматически или вручную (Export Package).
 
-## Quick start
+**Стек:** FastAPI + SQLAlchemy/Alembic, Celery + Redis, PostgreSQL 16, Next.js (App Router), Docker Compose.
+
+## Быстрый старт
+
+Нужны Docker и `make`.
+
 ```bash
-docker compose up --build
+cp .env.example .env     # впишите ADMIN_PASSWORD и нужные ключи
+make up                  # сборка и запуск всех сервисов
+make migrate             # миграции БД (backend также делает это при старте)
+make smoke               # проверка: полный пайплайн на тестовом видео, без внешних ключей
 ```
-- Backend healthcheck: GET http://localhost:8000/ping → `{ "status": "ok" }`
-- Frontend: http://localhost:3000/
 
-## Services
-- **backend**: FastAPI app (`backend/app/main.py`) with env-driven settings (`backend/app/settings.py`).
-- Endpoints: `/api/accounts` (GET с фильтрами `platform`, `q`; POST создания; PATCH/GET by id), `/api/phones`, `/api/emails`, `/api/accounts/export`, `/api/accounts/import`.
-- **frontend**: Next.js (TypeScript, App Router) экран "Аккаунты" с табами платформ, поиском, карточками и модалкой добавления.
-- **db**: PostgreSQL 16 with persistent volume `db_data`.
-- **data**: backend пишет артефакты задач в `./data` (монтируется в контейнер `/data`), там же сохраняются скачанные видео/превью/логи.
+| Что | Адрес |
+|---|---|
+| Веб-интерфейс | http://localhost:3000 |
+| API + Swagger | http://localhost:8000/docs |
+| Health | http://localhost:8000/ping, `/api/ops/health` |
 
-## Environment
-- Backend settings use `STREAM_FACTORY_` prefix (e.g., `STREAM_FACTORY_DATABASE_URL`, `STREAM_FACTORY_ENVIRONMENT`).
-- Postgres creds are set in `docker-compose.yml` and can be overridden via environment or an `.env` file.
+Все команды: `make help`.
 
-## Development notes
-- Build images individually if needed:
-  - Backend: `docker build -t stream-factory-backend -f backend/Dockerfile .`
-  - Frontend: `docker build -t stream-factory-frontend frontend`
+## Как пользоваться
 
-### FFmpeg/FFprobe (backend)
-- После изменений собираем backend: `docker compose build backend`
-- Проверяем наличие инструментов внутри контейнера:
-  ```bash
-  docker compose exec backend bash -lc "ffmpeg -version | head -n 2 && ffprobe -version | head -n 2"
-  ```
-- yt-dlp для TikTok fallback: `docker compose exec backend yt-dlp --version`
+1. **Аккаунты** — добавьте соцсети-источники и площадки публикации.
+2. **Проекты** — источники, куда публиковать (destinations), пресет обработки, лимиты и план публикаций.
+3. **Лента / Модерация** — одобряйте кандидатов (есть массовые действия и хоткеи) или включите Auto-Approve.
+4. **Очередь** — следите за задачами: пауза, возобновление, отмена, повтор публикации. Страница задачи показывает кандидата, метрики и результат публикации.
+5. **Ready for publish** — задача после обработки ждёт подтверждения. Скачайте файл / Export Package и опубликуйте вручную, либо подтвердите автопубликацию.
+6. **Аналитика и Ops** — скоринг vs реальные просмотры, здоровье системы, bulk-управление очередями.
 
-### Артефакты задач (backend)
-- Том для файлов: `./data` на хосте → `/data` в контейнере.
-- Пересборка и запуск: `docker compose up -d --build`
-- Проверить наличие артефактов после обработки:
-  ```bash
-  TASK_ID=1
-  docker compose exec backend bash -lc "ls -lah /data/tasks/${TASK_ID}"
-  ```
-  Файлы доступны по HTTP: `/files/tasks/${TASK_ID}/thumb.jpg` и др.
+## Структура репозитория
 
-## XLSX формат импорта/экспорта
-Колонки: `platform`, `label`, `handle`, `url`, `phone_number`, `email`, `email_password`, `account_password`, `purchase_source_url`, `raw_import_blob`. Экспорт возвращает эти поля; импорт ожидает те же заголовки, обновляя/создавая аккаунты по `handle`.
+```
+backend/            FastAPI-приложение (app/), миграции (alembic/)
+  app/routes_*.py     HTTP-роуты
+  app/services/       бизнес-логика: пайплайн, публикация, планировщики, дедупликация
+  app/integrations/   клиенты YouTube / VK / Apify
+  app/worker/         Celery (очередь pipeline)
+frontend/           Next.js: страницы в src/app (dashboard, projects, queue, presets, moderation, analytics, ops)
+scripts/            smoke_e2e.py, smoke_real_e2e.py
+data/               артефакты задач (в git не попадают, кроме sample.mp4)
+docs/ARCHITECTURE.md  устройство системы
+```
+
+## Конфигурация
+
+Все настройки — переменные окружения (`.env`), полный список в `backend/app/settings.py`. Шаблон: `.env.example`. `.env` и `.env.real_test` в git не коммитятся.
+
+## Тесты на живых данных
+
+```bash
+cp .env.real_test.example .env.real_test   # токены, REAL_TEST_* и т.д.
+make smoke-real                            # YouTube + VK: реальный сбор → approve → обработка
+```
+
+Скрипт сам создаёт VK-аккаунт и destination, если они не заданы (логин источника: `REAL_TEST_VK_SOURCE_LOGIN`).
+
+## Разработка
+
+- Логи: `make logs`. Сброс данных (удаляет тома!): `make reset`.
+- Frontend: `cd frontend && npm ci && npm run dev` (типы API: `npm run gen:api`, проверка: `npm run typecheck`).
+- Backend: `cd backend && pip install -e .`, `alembic upgrade head`, `uvicorn app.main:app --reload`.
+- FFmpeg, ffprobe и yt-dlp уже в образе backend.
+- Артефакты задачи: `data/tasks/<id>/` (raw, ready, final, preview, thumb, captions), отдаются по `/files/tasks/<id>/...`.
