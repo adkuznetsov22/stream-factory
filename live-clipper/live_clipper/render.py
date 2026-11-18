@@ -136,7 +136,7 @@ def _blur_prefix(fps: int, boxes: list[list[float]]) -> str:
         return f"[0:v]fps={fps},"
     out = f"[0:v]fps={fps}[s0];"
     for i, (x, y, w, h) in enumerate(boxes):
-        out += (f"[s{i}]split=2[m{i}][c{i}];[c{i}]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{x:.4f}:ih*{y:.4f},boxblur=25:4[b{i}];"
+        out += (f"[s{i}]split=2[m{i}][c{i}];[c{i}]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{x:.4f}:ih*{y:.4f},boxblur=luma_radius='min(25,min(w,h)/2-1)':luma_power=4:chroma_radius='min(12,min(cw,ch)/2-1)':chroma_power=4[b{i}];"
                 f"[m{i}][b{i}]overlay=main_w*{x:.4f}:main_h*{y:.4f}[s{i + 1}];")
     return out + f"[s{len(boxes)}]"
 

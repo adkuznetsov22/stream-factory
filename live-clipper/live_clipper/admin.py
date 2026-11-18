@@ -553,10 +553,12 @@ def create_api(app: "App") -> FastAPI:
         return {"ok": True}
 
     # ---- settings ----
+    def settings_out(hide: bool) -> dict:
+        return {k: ("••••" if hide and k in SECRET_FIELDS and getattr(app.s, k) else mask(k, getattr(app.s, k))) for k in EDITABLE}
+
     @api.get("/api/settings")
     async def get_settings(request: Request):
-        hide = request.state.user["role"] != "owner"
-        return {k: ("••••" if hide and k in SECRET_FIELDS and getattr(app.s, k) else mask(k, getattr(app.s, k))) for k in EDITABLE}
+        return settings_out(request.state.user["role"] != "owner")
 
     @api.put("/api/settings")
     async def put_settings(values: dict = Body()):
@@ -565,7 +567,7 @@ def create_api(app: "App") -> FastAPI:
             app.apply_settings(unmask(values, current))
         except Exception as e:
             raise HTTPException(400, f"неверное значение: {e}")
-        return await get_settings()
+        return settings_out(False)
 
     # ---- targets ----
     def target_out(t: dict, hide: bool = False) -> dict:

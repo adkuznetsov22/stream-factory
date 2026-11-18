@@ -138,3 +138,18 @@ def test_partial_buffer():
 
 
 test_partial_buffer()
+
+
+def test_settings_put_get():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        r = c.put("/api/settings", json={"openrouter_api_key": "sk-or-v1-abcdef123456", "trigger_score": 5})
+        assert r.status_code == 200, r.text
+        got = c.get("/api/settings").json()
+        assert got["trigger_score"] == 5 and got["openrouter_api_key"].endswith("3456") and "abcdef" not in got["openrouter_api_key"]
+        assert a.s.openrouter_api_key == "sk-or-v1-abcdef123456"
+        print("ok: settings put/get")
+
+
+test_settings_put_get()
