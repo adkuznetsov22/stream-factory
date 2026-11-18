@@ -133,3 +133,33 @@ def test_clean_hyphen():
 
 
 test_clean_hyphen()
+
+
+def test_projects():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Settings(data_dir=Path(tmp), admin_password="x", clip_stagger_min=0, max_targets_per_clip=2)
+        a = app_mod.App(s)
+        p1 = a.default_project_id
+        p2 = a.store.add_project(name="Другой", game_name="Minecraft", language="RU", min_viewers=1000, max_streams=3,
+                                 auto_discover=1)
+        mk = lambda name, pid: (lambda t: (a.store.update_target(t, policy={"require_judge": False, "explore": 0}, project_id=pid), t)[1])(
+            a.store.add_target(kind="telegram", name=name, config={"chat_id": name}, enabled=1, mode="auto",
+                               daily_limit=10, min_score=0, min_interval_min=0))
+        t1, t1b, t1c, t2 = mk("a1", p1), mk("a2", p1), mk("a3", p1), mk("b1", p2)
+        cid = make_clip(a, "buster", 10)
+        a.store.update(cid, project_id=p1)
+        got = lambda t: [c["id"] for c in a.publisher.candidates(a.store.target(t))]
+        assert got(t1) == [cid] and got(t2) == [], "clip of project 1 must not reach project 2"
+        a.store.add_publication(cid, t1)
+        a.store.add_publication(cid, t1b)
+        assert got(t1c) == [], "cap: max 2 accounts per clip"
+        s.max_targets_per_clip, s.clip_stagger_min = 3, 60
+        assert got(t1c) == [], "stagger: recent publication of the same clip blocks others"
+        s.clip_stagger_min = 0
+        assert got(t1c) == [cid]
+        assert [p["id"] for p in a.store.projects()] == [p1, p2]
+        print("ok: projects")
+
+
+test_projects()

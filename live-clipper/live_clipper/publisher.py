@@ -66,9 +66,14 @@ class Publisher:
     def candidates(self, t: dict, limit: int = 1) -> list[dict]:
         rows = self.store.rows(
             "SELECT id, login, score, judge, safety FROM clips c WHERE status IN ('ready', 'published') AND manual = 0 "
-            "AND duplicate_of IS NULL AND path IS NOT NULL AND score >= ? AND created_at >= ? AND NOT EXISTS "
-            "(SELECT 1 FROM publications p WHERE p.clip_id = c.id AND p.target_id = ?) ORDER BY score DESC LIMIT 200",
-            t["min_score"], time.time() - self.app.s.max_publish_age_min * 60, t["id"])
+            "AND duplicate_of IS NULL AND path IS NOT NULL AND score >= ? AND created_at >= ? "
+            "AND COALESCE(c.project_id, 1) = COALESCE(?, 1) AND NOT EXISTS "
+            "(SELECT 1 FROM publications p WHERE p.clip_id = c.id AND p.target_id = ?) "
+            "AND (SELECT COUNT(*) FROM publications p WHERE p.clip_id = c.id AND p.status IN ('queued', 'publishing', 'done')) < ? "
+            "AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = c.id AND p.created_at > ?) "
+            "ORDER BY score DESC LIMIT 200",
+            t["min_score"], time.time() - self.app.s.max_publish_age_min * 60, t.get("project_id"), t["id"],
+            self.app.s.max_targets_per_clip, time.time() - self.app.s.clip_stagger_min * 60)
         ok = []
         for r in rows:
             d = policy.decide(t.get("policy"), r)

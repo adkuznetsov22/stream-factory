@@ -44,8 +44,9 @@ class LogBuffer(logging.Handler):
 
 
 class Channel:
-    def __init__(self, stream: LiveStream, app: "App"):
+    def __init__(self, stream: LiveStream, app: "App", project_id: int | None = None):
         self.stream = stream
+        self.project_id = project_id
         self.misses = 0
         self.started = time.time()
         self.last_preview = 0.0
@@ -78,6 +79,8 @@ class App:
         self.previews.mkdir(parents=True, exist_ok=True)
         self._migrate_settings()
         self.apply_settings(self.store.get_settings(), save=False)
+        self.default_project_id = self.store.default_project(
+            "GTA 6", s.game_name, s.language, s.min_viewers, s.max_streams, s.auto_discover)
         self.reload_profiles()
         self.publisher = Publisher(self)
         self.monitor = Monitor(self)
@@ -153,19 +156,34 @@ class App:
         except Exception:
             log.debug("[%s] segment analysis failed", login, exc_info=True)
 
+    def project_settings(self, project: dict) -> Settings:
+        pid = project["id"]
+        profs = [p for p in self.profiles.values() if (p.get("project_id") or self.default_project_id) == pid]
+        return self.s.model_copy(update={
+            "game_name": project["game_name"] or self.s.game_name, "language": project["language"] or self.s.language,
+            "min_viewers": project["min_viewers"], "max_streams": project["max_streams"],
+            "auto_discover": bool(project["auto_discover"]),
+            "whitelist": [p["login"] for p in profs if p["list"] == "white"],
+            "blacklist": [p["login"] for p in profs if p["list"] == "black"],
+        })
+
     async def discovery_loop(self):
         while True:
             try:
-                streams = {st.login: st for st in await discover(self.http, self.s)}
-                for login, st in streams.items():
+                streams: dict[str, tuple[LiveStream, int]] = {}
+                for project in self.store.projects():
+                    for st in await discover(self.http, self.project_settings(project)):
+                        streams.setdefault(st.login, (st, project["id"]))
+                for login, (st, pid) in streams.items():
                     if login in self.profiles:
                         self.store.upsert_streamer(login, display_name=st.display_name, avatar=st.avatar,
                                                    last_live_at=time.time())
                     if login in self.channels:
-                        self.channels[login].stream, self.channels[login].misses = st, 0
+                        ch = self.channels[login]
+                        ch.stream, ch.misses, ch.project_id = st, 0, pid
                     else:
-                        log.info("старт записи %s (%d зрителей)", st.display_name, st.viewers)
-                        self.channels[login] = Channel(st, self)
+                        log.info("старт записи %s (%d зрителей, проект %d)", st.display_name, st.viewers, pid)
+                        self.channels[login] = Channel(st, self, pid)
                 blocked = set(self.s.blacklist)
                 for login in list(self.channels):
                     if login not in streams:
@@ -212,7 +230,8 @@ class App:
         self.store.update(clip_id, source="manual" if manual else source)
         ch = self.channels.get(m.login)
         reasons = {**m.reasons, "chat_sample": m.chat[-30:]}
-        self.store.update(clip_id, reasons=reasons, stream_title=ch.stream.title if ch else None)
+        self.store.update(clip_id, reasons=reasons, stream_title=ch.stream.title if ch else None,
+                          project_id=(ch.project_id if ch else None) or self.default_project_id)
         if not manual:
             self._dedup(clip_id, m)
         self.queue.put_nowait(("new", clip_id, m, time.time()))

@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS clips (
     id INTEGER PRIMARY KEY, login TEXT, moment_start REAL, moment_end REAL, score REAL,
     title TEXT, path TEXT, status TEXT, published TEXT, timings TEXT, created_at REAL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY, name TEXT, game_name TEXT, language TEXT DEFAULT 'RU', min_viewers INTEGER DEFAULT 5000,
+    max_streams INTEGER DEFAULT 8, auto_discover INTEGER DEFAULT 1, created_at REAL);
 CREATE TABLE IF NOT EXISTS targets (
     id INTEGER PRIMARY KEY, kind TEXT, name TEXT, config TEXT, enabled INTEGER DEFAULT 0,
     mode TEXT DEFAULT 'auto', daily_limit INTEGER DEFAULT 50, min_score REAL DEFAULT 8,
@@ -31,9 +34,10 @@ COLUMNS = {
     "clips": {"meta": "TEXT", "transcript": "TEXT", "manual": "INTEGER DEFAULT 0", "error": "TEXT", "reasons": "TEXT",
               "subs": "TEXT", "edit": "TEXT", "src_path": "TEXT", "src_duration": "REAL", "duplicate_of": "INTEGER",
               "version": "INTEGER DEFAULT 1", "updated_at": "REAL", "stream_title": "TEXT",
-              "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL"},
+              "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL", "project_id": "INTEGER"},
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
-                "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT"},
+                "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER"},
+    "streamers": {"project_id": "INTEGER"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0"},
 }
 JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags"}
@@ -112,9 +116,42 @@ class Store:
         )
         self.db.commit()
 
+    # projects
+    def projects(self) -> list[dict]:
+        return self.rows("SELECT * FROM projects ORDER BY id")
+
+    def project(self, project_id: int) -> dict | None:
+        return self.row("SELECT * FROM projects WHERE id = ?", project_id)
+
+    def add_project(self, **fields) -> int:
+        fields = {**fields, "created_at": time.time()}
+        cur = self.db.execute(
+            f"INSERT INTO projects ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def update_project(self, project_id: int, **fields):
+        self._update("projects", project_id, fields)
+
+    def delete_project(self, project_id: int):
+        self.execute("DELETE FROM projects WHERE id = ?", project_id)
+
+    def default_project(self, name: str, game_name: str, language: str, min_viewers: int, max_streams: int,
+                        auto_discover: bool) -> int:
+        """Create the first project from the legacy global settings and attach all existing rows to it."""
+        if not self.projects():
+            self.add_project(name=name, game_name=game_name, language=language, min_viewers=min_viewers,
+                             max_streams=max_streams, auto_discover=int(auto_discover))
+        first = self.projects()[0]["id"]
+        for table in ("clips", "targets", "streamers"):
+            self.db.execute(f"UPDATE {table} SET project_id = ? WHERE project_id IS NULL", (first,))
+        self.db.commit()
+        return first
+
     # targets
-    def targets(self, enabled_only: bool = False) -> list[dict]:
-        return self.rows("SELECT * FROM targets" + (" WHERE enabled = 1" if enabled_only else "") + " ORDER BY id")
+    def targets(self, enabled_only: bool = False, project_id: int = 0) -> list[dict]:
+        where = (["enabled = 1"] if enabled_only else []) + (["project_id = %d" % int(project_id)] if project_id else [])
+        return self.rows("SELECT * FROM targets" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id")
 
     def target(self, target_id: int) -> dict | None:
         return self.row("SELECT * FROM targets WHERE id = ?", target_id)
@@ -153,10 +190,14 @@ class Store:
         return self.rows(f"SELECT * FROM publications WHERE clip_id IN ({q})", *clip_ids)
 
     # streamers
-    def streamers(self, list_name: str | None = None) -> list[dict]:
+    def streamers(self, list_name: str | None = None, project_id: int = 0) -> list[dict]:
+        where, args = [], []
         if list_name:
-            return self.rows("SELECT * FROM streamers WHERE list = ? ORDER BY login", list_name)
-        return self.rows("SELECT * FROM streamers ORDER BY list DESC, login")
+            where.append("list = ?"); args.append(list_name)
+        if project_id:
+            where.append("project_id = ?"); args.append(project_id)
+        return self.rows("SELECT * FROM streamers" + (" WHERE " + " AND ".join(where) if where else "")
+                         + (" ORDER BY login" if list_name else " ORDER BY list DESC, login"), *args)
 
     def streamer(self, login: str) -> dict | None:
         return self.row("SELECT * FROM streamers WHERE login = ?", login)

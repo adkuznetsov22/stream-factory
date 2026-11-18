@@ -5,9 +5,18 @@ type Listener = () => void;
 const unauthorized = new Set<Listener>();
 export const onUnauthorized = (fn: Listener) => { unauthorized.add(fn); return () => unauthorized.delete(fn); };
 
+let currentProject = Number(localStorage.getItem("lc_project") || 0);
+export const getProject = () => currentProject;
+export const setProject = (id: number) => { currentProject = id; localStorage.setItem("lc_project", String(id)); };
+const SCOPED = /^\/api\/(clips|targets|streamers|publications)(\?|$)/;
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
+  if (currentProject && method === "GET" && SCOPED.test(path)) path += (path.includes("?") ? "&" : "?") + `project=${currentProject}`;
+  if (currentProject && method === "POST" && path === "/api/targets" && opts.body && !("project_id" in (opts.body as object))) opts = { ...opts, body: { ...(opts.body as object), project_id: currentProject } };
+  if (currentProject && method === "PUT" && path.startsWith("/api/streamers/") && opts.body && !("project_id" in (opts.body as object))) opts = { ...opts, body: { ...(opts.body as object), project_id: currentProject } };
   const r = await fetch(path, {
-    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+    method,
     headers: { "Content-Type": "application/json" },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
@@ -35,7 +44,7 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
 }
 
 export type Plan = { state: string; reason: string; at: number | null; today: number; queued: number };
-export type TargetStatus = Plan & { id: number; name: string; kind: Kind; enabled: number; mode: string; daily_limit: number; check_ok: number | null };
+export type TargetStatus = Plan & { project_id?: number | null; id: number; name: string; kind: Kind; enabled: number; mode: string; daily_limit: number; check_ok: number | null };
 export type Kind = "telegram" | "vk" | "youtube";
 export type LiveChannel = {
   login: string; name: string; title: string; game: string; avatar: string | null; viewers: number; list: string;
@@ -45,7 +54,8 @@ export type LiveChannel = {
 export type Status = {
   ts: number; channels: LiveChannel[]; trigger_score: number; queue: number; rendering: number[]; publish_paused: boolean;
   day: { clips: number; published: number; errors: number; duplicates: number; posts: number }; pending_review: number;
-  targets: TargetStatus[]; disk: { free_gb: number; total_gb: number; data_gb: number; hours_left: number | null };
+  targets: TargetStatus[]; projects?: { id: number; name: string }[];
+  by_project?: Record<number, { clips: number; published: number; errors: number; duplicates: number; posts: number; pending_review: number }>; disk: { free_gb: number; total_gb: number; data_gb: number; hours_left: number | null };
   alerts: boolean; auto_discover: boolean; whitelist: string[];
 };
 export type Publication = {
@@ -63,6 +73,13 @@ export type Clip = {
   subs?: { start: number; end: number; text: string }[]; transcript?: string; stream_title?: string;
   posts?: Record<number, { title: string; caption: string }>;
 };
+
+export function scopeStatus(s: Status | null, project: number): Status | null {
+  if (!s || !project) return s;
+  const d = s.by_project?.[project];
+  return { ...s, channels: s.channels.filter((c: any) => c.project_id === project), targets: s.targets.filter((t) => t.project_id === project),
+    ...(d ? { day: { clips: d.clips, published: d.published, errors: d.errors, duplicates: d.duplicates, posts: d.posts }, pending_review: d.pending_review } : {}) };
+}
 
 export function useStatus() {
   const [status, setStatus] = useState<Status | null>(null);

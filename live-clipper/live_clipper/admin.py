@@ -40,6 +40,7 @@ def status(app: "App") -> dict:
     for t in app.store.targets():
         plan = app.publisher.plan(t)
         targets.append({"id": t["id"], "name": t["name"], "kind": t["kind"], "enabled": t["enabled"], "mode": t["mode"],
+                        "project_id": t.get("project_id"),
                         "daily_limit": t["daily_limit"], "check_ok": t["check_ok"], **plan})
     channels = []
     for login, ch in sorted(app.channels.items(), key=lambda kv: -kv[1].stream.viewers):
@@ -47,6 +48,7 @@ def status(app: "App") -> dict:
         hist = list(ch.detector.history)[-300:]
         channels.append({
             "login": login, "name": ch.stream.display_name, "title": ch.stream.title, "game": ch.stream.game,
+            "project_id": ch.project_id,
             "avatar": ch.stream.avatar, "viewers": ch.stream.viewers, "list": prof.get("list", "auto"),
             "since": ch.started, "buffered_s": len(ch.recorder.segments) * s.segment_seconds,
             "recording": now - ch.recorder.latest_wall < 15, "warming": now - ch.started < s.warmup_seconds,
@@ -65,7 +67,21 @@ def status(app: "App") -> dict:
         "(SELECT 1 FROM publications p WHERE p.clip_id = c.id)", now - 86400)["n"]
     posts = app.store.row("SELECT COUNT(*) AS n FROM publications WHERE status = 'done' AND done_at > ?",
                           now - 86400)["n"]
-    return {"ts": now, "channels": channels, "trigger_score": s.trigger_score, "queue": app.queue.qsize(),
+    by_project = {}
+    for p in app.store.projects():
+        d = app.store.row(
+            "SELECT COUNT(*) AS clips, COALESCE(SUM(status = 'published'), 0) AS published, "
+            "COALESCE(SUM(status = 'error'), 0) AS errors, COALESCE(SUM(duplicate_of IS NOT NULL), 0) AS duplicates "
+            "FROM clips WHERE created_at > ? AND project_id = ?", now - 86400, p["id"])
+        by_project[p["id"]] = {
+            **d, "pending_review": app.store.row(
+                "SELECT COUNT(*) AS n FROM clips c WHERE status = 'ready' AND path IS NOT NULL AND created_at > ? AND project_id = ? "
+                "AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = c.id)", now - 86400, p["id"])["n"],
+            "posts": app.store.row(
+                "SELECT COUNT(*) AS n FROM publications p JOIN clips c ON c.id = p.clip_id WHERE p.status = 'done' "
+                "AND p.done_at > ? AND c.project_id = ?", now - 86400, p["id"])["n"]}
+    return {"ts": now, "projects": [{"id": p["id"], "name": p["name"]} for p in app.store.projects()],
+            "by_project": by_project, "channels": channels, "trigger_score": s.trigger_score, "queue": app.queue.qsize(),
             "rendering": sorted(app.rendering), "publish_paused": s.publish_paused, "day": {**day, "posts": posts},
             "pending_review": pending, "targets": targets, "disk": app.monitor.disk(),
             "alerts": bool(s.alerts_chat_id), "auto_discover": s.auto_discover, "whitelist": s.whitelist}
@@ -133,8 +149,13 @@ def create_api(app: "App") -> FastAPI:
 
     @api.get("/api/clips")
     async def clips(view: str = "", login: str = "", limit: int = 40, before: int = 0, min_score: float = 0,
-                    sort: str = "new"):
+                    sort: str = "new", project: int = 0):
         where, args = ["score >= ?"], [min_score]
+        cargs: list = []
+        if project:
+            where.append("project_id = ?")
+            args.append(project)
+            cargs.append(project)
         views = {
             "review": "status = 'ready' AND path IS NOT NULL AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id)",
             "published": "status = 'published'", "rejected": "status = 'rejected'", "errors": "status = 'error'",
@@ -150,7 +171,8 @@ def create_api(app: "App") -> FastAPI:
             args.append(before)
         order = "score DESC, id DESC" if sort == "score" else "id DESC"
         rows = store.rows(f"SELECT * FROM clips WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?", *args, min(limit, 200))
-        counts = {k: store.row(f"SELECT COUNT(*) AS n FROM clips WHERE {v} AND created_at > ?", time.time() - 86400)["n"]
+        counts = {k: store.row(f"SELECT COUNT(*) AS n FROM clips WHERE {v} AND created_at > ?"
+                               + (" AND project_id = ?" if project else ""), time.time() - 86400, *cargs)["n"]
                   for k, v in views.items()}
         return {"items": [clip_out(r) for r in rows], "counts": counts}
 
@@ -269,8 +291,11 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- publications ----
     @api.get("/api/publications")
-    async def publications(target_id: int = 0, status_: str = "", limit: int = 100, before: int = 0):
+    async def publications(target_id: int = 0, status_: str = "", limit: int = 100, before: int = 0, project: int = 0):
         where, args = ["1 = 1"], []
+        if project:
+            where.append("c.project_id = ?")
+            args.append(project)
         if target_id:
             where.append("p.target_id = ?")
             args.append(target_id)
@@ -302,12 +327,75 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(400, str(e)[:300])
         return {"ok": True}
 
+    # ---- projects ----
+    def project_out(p: dict) -> dict:
+        now = time.time()
+        return {**p, "auto_discover": bool(p["auto_discover"]),
+                "streamers": store.row("SELECT COUNT(*) AS n FROM streamers WHERE project_id = ?", p["id"])["n"],
+                "targets": store.row("SELECT COUNT(*) AS n FROM targets WHERE project_id = ?", p["id"])["n"],
+                "clips_24h": store.row("SELECT COUNT(*) AS n FROM clips WHERE project_id = ? AND created_at > ?",
+                                       p["id"], now - 86400)["n"],
+                "live": sum(1 for ch in app.channels.values() if ch.project_id == p["id"])}
+
+    def project_fields(body: dict) -> dict:
+        out = {}
+        if "name" in body:
+            name = str(body["name"]).strip()
+            if not name:
+                raise HTTPException(400, "укажите название проекта")
+            out["name"] = name[:60]
+        if "game_name" in body:
+            out["game_name"] = str(body["game_name"]).strip()
+        if "language" in body:
+            out["language"] = str(body["language"]).strip().upper()[:5] or "RU"
+        for k, lo, hi in (("min_viewers", 0, 1_000_000), ("max_streams", 1, 50)):
+            if k in body:
+                out[k] = max(lo, min(int(body[k]), hi))
+        if "auto_discover" in body:
+            out["auto_discover"] = int(bool(body["auto_discover"]))
+        return out
+
+    @api.get("/api/projects")
+    async def projects():
+        return [project_out(p) for p in store.projects()]
+
+    @api.post("/api/projects")
+    async def add_project(body: dict = Body()):
+        fields = project_fields(body)
+        if not fields.get("name"):
+            raise HTTPException(400, "укажите название проекта")
+        pid = store.add_project(**{"game_name": "", "language": "RU", "min_viewers": 5000, "max_streams": 8,
+                                   "auto_discover": 1, **fields})
+        app.discovery_kick.set()
+        return project_out(store.project(pid))
+
+    @api.put("/api/projects/{project_id}")
+    async def put_project(project_id: int, body: dict = Body()):
+        if not store.project(project_id):
+            raise HTTPException(404, "проект не найден")
+        store.update_project(project_id, **project_fields(body))
+        app.discovery_kick.set()
+        return project_out(store.project(project_id))
+
+    @api.delete("/api/projects/{project_id}")
+    async def delete_project(project_id: int):
+        old = store.project(project_id)
+        if not old:
+            raise HTTPException(404, "проект не найден")
+        p = project_out(old)
+        if p["streamers"] or p["targets"]:
+            raise HTTPException(400, "в проекте есть стримеры или площадки: перенесите или удалите их")
+        if len(store.projects()) == 1:
+            raise HTTPException(400, "нельзя удалить последний проект")
+        store.delete_project(project_id)
+        return {"ok": True}
+
     # ---- streamers ----
     @api.get("/api/streamers")
-    async def streamers():
-        live = {login: ch for login, ch in app.channels.items()}
+    async def streamers(project: int = 0):
+        live = {login: ch for login, ch in app.channels.items() if not project or ch.project_id == project}
         out = []
-        for p in store.streamers():
+        for p in store.streamers(project_id=project):
             ch = live.get(p["login"])
             out.append({**p, "live": bool(ch), "viewers": ch.stream.viewers if ch else None,
                         "title": ch.stream.title if ch else None,
@@ -343,6 +431,10 @@ def create_api(app: "App") -> FastAPI:
             if fc is not None and (len(fc) != 4 or not all(0 <= float(v) <= 1 for v in fc)):
                 raise HTTPException(400, "facecam: [x, y, w, h] в долях кадра")
             fields["facecam"] = [round(float(v), 4) for v in fc] if fc else None
+        if "project_id" in body:
+            if not store.project(int(body["project_id"])):
+                raise HTTPException(400, "проект не найден")
+            fields["project_id"] = int(body["project_id"])
         if "sensitivity" in body:
             fields["sensitivity"] = max(0.3, min(float(body["sensitivity"]), 3.0))
         if "hashtags" in body:
@@ -350,6 +442,8 @@ def create_api(app: "App") -> FastAPI:
         ch = app.channels.get(login)
         if ch and not store.streamer(login):
             fields.update(display_name=ch.stream.display_name, avatar=ch.stream.avatar)
+        if not store.streamer(login):
+            fields.setdefault("project_id", (ch.project_id if ch else None) or app.default_project_id)
         store.upsert_streamer(login, **fields)
         app.reload_profiles()
         return store.streamer(login)
@@ -380,8 +474,8 @@ def create_api(app: "App") -> FastAPI:
                 "default_caption": CAPTIONS[t["kind"]], "plan": app.publisher.plan(t)}
 
     @api.get("/api/targets")
-    async def targets():
-        return {"fields": FIELDS, "captions": CAPTIONS, "targets": [target_out(t) for t in store.targets()],
+    async def targets(project: int = 0):
+        return {"fields": FIELDS, "captions": CAPTIONS, "targets": [target_out(t) for t in store.targets(project_id=project)],
                 "policy": {"categories": policy.CATEGORIES, "themes": policy.THEMES, "presets": policy.PRESETS}}
 
     def target_fields(body: dict, old: dict | None = None) -> dict:
@@ -409,7 +503,10 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(400, "kind: telegram | vk | youtube")
         fields = target_fields(body)
         fields.setdefault("name", body["kind"])
-        tid = store.add_target(kind=body["kind"], **{**fields, "enabled": 0})
+        pid = int(body.get("project_id") or app.default_project_id)
+        if not store.project(pid):
+            raise HTTPException(400, "проект не найден")
+        tid = store.add_target(kind=body["kind"], **{**fields, "enabled": 0, "project_id": pid})
         return target_out(store.target(tid))
 
     async def run_check(t: dict) -> dict:
