@@ -22,11 +22,19 @@
 Подключаем **только свои аккаунты** и только их официальными токенами. Логин и пароль аккаунта в панель не вводятся.
 
 ### YouTube: как получить ключи (один раз на канал)
-1. Откройте `console.cloud.google.com` → создайте проект → «APIs & Services» → включите **YouTube Data API v3**.
-2. «OAuth consent screen»: тип External, добавьте свой Google-аккаунт в **Test users**, затем нажмите «Publish app» (статус **In production**). Иначе refresh token перестанет работать через 7 дней. Предупреждение «приложение не проверено» при входе нормально, нажмите «Дополнительно» → «Перейти».
-3. «Credentials» → «Create credentials» → **OAuth client ID**, тип Web application. В «Authorized redirect URIs» добавьте `https://developers.google.com/oauthplayground`. Сохраните **Client ID** и **Client secret**.
-4. Откройте `developers.google.com/oauthplayground`, шестерёнка → «Use your own OAuth credentials» → вставьте Client ID и secret. В списке Scope введите `https://www.googleapis.com/auth/youtube.upload` → «Authorize APIs» → войдите в аккаунт нужного канала → «Exchange authorization code for tokens». Скопируйте **Refresh token**.
+1. Откройте `console.cloud.google.com` → создайте проект → «APIs & Services» → «Library» → включите **YouTube Data API v3**.
+2. «OAuth consent screen» (или «Google Auth Platform»): тип External, добавьте свой Google-аккаунт в **Test users**, затем нажмите «Publish app» (статус **In production**). Иначе refresh token перестанет работать через 7 дней. Предупреждение «приложение не проверено» при входе нормально: «Дополнительно» → «Перейти».
+3. «Credentials» → «Create credentials» → **OAuth client ID** → тип приложения **Desktop app** («Приложение для ПК»). Сохраните **Client ID** и **Client secret**.
+4. Скачайте скрипт `scripts/youtube_token.py` (лежит в репозитории, ему нужен только Python 3) и запустите:
+   ```
+   python3 youtube_token.py CLIENT_ID CLIENT_SECRET
+   ```
+   Откроется браузер: войдите в аккаунт **того канала, куда будем публиковать**, разрешите доступ. В терминале появится **REFRESH TOKEN**.
 5. В панели «Площадки» → «+ YouTube» вставьте Client ID, Client secret, Refresh token → «Проверить права».
+
+Для каждого канала нужен свой refresh token (Client ID и secret можно использовать общие).
+
+**Если Google пишет «Error 400: invalid_scope»**: это значит, что Google не принял адрес scope (чаще всего его набрали с пробелом или не в то поле OAuth Playground). Не пользуйтесь Playground, используйте скрипт выше: он запрашивает правильные права сам. Также проверьте, что в проекте включён YouTube Data API v3 и клиент имеет тип Desktop app.
 
 Лимит YouTube: 100 загрузок в сутки на один Google-проект. Ради квоты **не создавайте несколько проектов Google** (запрещено правилами YouTube): нужен больший лимит, подавайте официальную заявку. Для каждого канала нужен свой refresh token, Client ID можно использовать один.
 
