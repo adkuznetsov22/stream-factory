@@ -12,6 +12,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from .audio import loudness_per_second
+from .auth import hash_password, load_secret
 from .brain import Brain
 from .chat import ChatMonitor
 from .config import EDITABLE, Settings
@@ -69,7 +70,9 @@ class App:
         self.channels: dict[str, Channel] = {}
         self.queue: asyncio.Queue[tuple] = asyncio.Queue()
         self.rendering: set[int] = set()
-        self.store = Store(s.data_dir / "clips.db")
+        s.data_dir.mkdir(parents=True, exist_ok=True)
+        self.secret = load_secret(s.data_dir, s.secret_key)
+        self.store = Store(s.data_dir / "clips.db", self.secret)
         self.transcriber = Transcriber(s)
         self.http = httpx.AsyncClient()
         self.logs = LogBuffer()
@@ -87,7 +90,7 @@ class App:
         self.brain = Brain(self)
         self.publisher.seed_targets()
         self._migrate_legacy()
-        self.admin_password = s.admin_password or self._generated_password()
+        self._bootstrap_owner()
 
     # ---- settings / streamer profiles ------------------------------------------
     def apply_settings(self, values: dict, save: bool = True) -> dict:
@@ -134,6 +137,24 @@ class App:
                 self.store.update(c["id"], status="ready", meta=meta, transcript=transcript)
             else:
                 self.store.update(c["id"], status="ready", path=None)
+
+    def _bootstrap_owner(self):
+        """The first start creates the owner 'admin' (password: LC_ADMIN_PASSWORD or data/admin_password.txt)."""
+        if self.store.users():
+            return
+        password = self.s.admin_password or self._generated_password()
+        self.store.add_user("admin", "Владелец", "owner", hash_password(password))
+        log.warning("создан владелец: логин admin")
+
+    async def backup_loop(self):
+        while True:
+            try:
+                path = await asyncio.to_thread(self.store.backup, self.s.backup_keep)
+                log.info("бэкап базы: %s", path.name)
+            except Exception as e:
+                log.exception("backup failed")
+                self.monitor.alert("backup", f"Бэкап базы не удался: {str(e)[:200]}")
+            await asyncio.sleep(max(self.s.backup_interval_hours, 0.1) * 3600)
 
     def _generated_password(self) -> str:
         path = self.s.data_dir / "admin_password.txt"
@@ -298,9 +319,9 @@ class App:
         deadline = time.time() + 90
         while ch.recorder.latest_wall < m.end + 1 and time.time() < deadline:
             await asyncio.sleep(0.5)
-        segments = ch.recorder.range(m.start - pad, m.end + 1)
-        if not segments:
-            raise RuntimeError("нет сегментов в буфере")
+        segments = [x for x in ch.recorder.range(m.start - pad, m.end + 1) if x.path.exists()]
+        if not segments or segments[-1].wall_end < m.start:
+            raise RuntimeError("момент уже вытеснен из буфера (очередь рендера отстала)")
         clip_dir = self.s.clips_dir / f"{m.login}_{int(m.start)}"
         t = {"detected": detected_at, "buffered": time.time()}
         src, src_wall, src_dur = await cut_source(segments, clip_dir)
@@ -417,7 +438,7 @@ class App:
         log.info("админка: http://%s:%d", self.s.admin_host, self.s.admin_port)
         workers = [self.render_worker() for _ in range(self.s.render_concurrency)]
         await asyncio.gather(server.serve(), self.discovery_loop(), self.detect_loop(), self.publisher.loop(),
-                             self.publisher.views_loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), *workers)
+                             self.publisher.views_loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
 
     async def test(self, login: str, record_seconds: int, clip_seconds: int):
         """Record one channel for N seconds, then cut the last clip_seconds into a finished clip."""

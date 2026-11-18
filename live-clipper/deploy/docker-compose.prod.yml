@@ -1,0 +1,41 @@
+services:
+  clipper:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      LC_DATA_DIR: /data
+      LC_ADMIN_HOST: 0.0.0.0
+    expose:
+      - "8080"
+    volumes:
+      - ../data:/data
+      - hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - clipper
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      LC_DOMAIN: ${LC_DOMAIN:?укажите LC_DOMAIN в .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  hf_cache:
+  caddy_data:
+  caddy_config:

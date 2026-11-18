@@ -1,0 +1,12 @@
+# Дополнение для сервера с NVIDIA GPU (нужны драйвер и nvidia-container-toolkit):
+#   docker compose --env-file .env -f deploy/docker-compose.prod.yml -f deploy/docker-compose.gpu.yml up -d --build
+# В .env: LC_VIDEO_ENCODER=h264_nvenc, LC_WHISPER_DEVICE=cuda, LC_WHISPER_COMPUTE_TYPE=float16, LC_WHISPER_MODEL=large-v3
+services:
+  clipper:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

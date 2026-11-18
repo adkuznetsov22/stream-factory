@@ -1,0 +1,140 @@
+import sqlite3
+import tempfile
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from live_clipper import app as app_mod
+from live_clipper.admin import create_api
+from live_clipper.config import Settings
+
+
+def make(tmp):
+    s = Settings(data_dir=Path(tmp), admin_password="owner-pass-1")
+    a = app_mod.App(s)
+    return a, TestClient(create_api(a))
+
+
+def login(c, user, pw):
+    return c.post("/api/login", json={"login": user, "password": pw})
+
+
+def test_auth_roles_audit():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        assert c.get("/api/clips").status_code == 401
+        assert login(c, "admin", "wrong").status_code == 401
+        assert login(c, "admin", "owner-pass-1").status_code == 200
+        assert c.get("/api/me").json()["role"] == "owner"
+        r = c.post("/api/users", json={"login": "anna", "name": "Анна", "password": "moderator-1", "role": "moderator"})
+        assert r.status_code == 200, r.text
+        assert c.post("/api/users", json={"login": "anna", "password": "moderator-1"}).status_code == 400
+        assert c.post("/api/users", json={"login": "bob", "password": "short"}).status_code == 400
+        tid = c.post("/api/targets", json={"kind": "telegram", "config": {"bot_token": "123456:SECRETTOKEN", "chat_id": "@ch"}}).json()["id"]
+        a.store.update_target(tid, config={"bot_token": "123456:SECRETTOKEN", "chat_id": "@ch"})
+
+        m = TestClient(create_api(a))
+        assert login(m, "anna", "moderator-1").status_code == 200
+        assert m.get("/api/me").json()["role"] == "moderator"
+        assert m.get("/api/clips").status_code == 200
+        for method, path in (("get", "/api/users"), ("get", "/api/audit"), ("put", "/api/settings"), ("post", "/api/projects"),
+                             ("post", "/api/targets"), ("delete", f"/api/targets/{tid}"), ("put", "/api/streamers/x")):
+            r = getattr(m, method)(path, **({"json": {}} if method in ("put", "post") else {}))
+            assert r.status_code == 403, (method, path, r.status_code)
+        shown = m.get("/api/targets").json()["targets"][0]["config"]
+        assert shown["bot_token"] == "••••" and "SECRET" not in str(m.get("/api/targets").json()), shown
+
+        a.store.update_user(next(u["id"] for u in a.store.users() if u["login"] == "anna"), active=0)
+        assert m.get("/api/me").status_code == 401, "deactivated user loses the session at once"
+        assert c.put("/api/users/1", json={"role": "moderator"}).status_code == 400, "last owner stays"
+        actions = [x["action"] for x in c.get("/api/audit").json()]
+        assert "login" in actions and "login_failed" in actions and any(x.startswith("POST /api/users") for x in actions)
+        print("ok: auth, roles, audit")
+
+
+def test_password_change_invalidates_session():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        assert c.post("/api/me/password", json={"old": "owner-pass-1", "new": "new-password-2"}).status_code == 200
+        assert c.get("/api/me").status_code == 401
+        assert login(c, "admin", "new-password-2").status_code == 200
+        print("ok: password change")
+
+
+def test_encryption_and_backup():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, _ = make(tmp)
+        tid = a.store.add_target(kind="telegram", name="t", config={"bot_token": "TOPSECRET", "chat_id": "@c"})
+        a.store.set_settings({"openrouter_api_key": "sk-or-SECRET", "trigger_score": 5})
+        raw = sqlite3.connect(Path(tmp) / "clips.db")
+        cfg = raw.execute("SELECT config FROM targets WHERE id = ?", (tid,)).fetchone()[0]
+        val = raw.execute("SELECT value FROM settings WHERE key = 'openrouter_api_key'").fetchone()[0]
+        plain = raw.execute("SELECT value FROM settings WHERE key = 'trigger_score'").fetchone()[0]
+        assert cfg.startswith("enc:") and "TOPSECRET" not in cfg
+        assert val.startswith("enc:") and "SECRET" not in val and plain == "5"
+        assert a.store.target(tid)["config"]["bot_token"] == "TOPSECRET"
+        assert a.store.get_settings()["openrouter_api_key"] == "sk-or-SECRET"
+        # legacy plaintext rows get encrypted on start
+        raw.execute("UPDATE targets SET config = '{\"bot_token\": \"OLD\"}' WHERE id = ?", (tid,)); raw.commit(); raw.close()
+        a2 = app_mod.App(Settings(data_dir=Path(tmp), admin_password="owner-pass-1"))
+        assert a2.store.target(tid)["config"]["bot_token"] == "OLD"
+        assert sqlite3.connect(Path(tmp) / "clips.db").execute("SELECT config FROM targets").fetchone()[0].startswith("enc:")
+        for _ in range(4):
+            path = a2.store.backup(keep=2)
+        assert path.exists() and len(list((Path(tmp) / "backups").glob("clips-*.db"))) <= 2
+        assert sqlite3.connect(path).execute("SELECT COUNT(*) FROM targets").fetchone()[0] == 1
+        print("ok: encryption, backup")
+
+
+test_auth_roles_audit()
+test_password_change_invalidates_session()
+test_encryption_and_backup()
+
+
+def test_partial_buffer():
+    import asyncio
+    import time
+    from live_clipper.detector import Moment
+    from live_clipper.ingest import Segment
+    with tempfile.TemporaryDirectory() as tmp:
+        a, _ = make(tmp)
+
+        class Rec:
+            def __init__(self, segs):
+                self.segments, self.latest_wall = segs, segs[-1].wall_end
+            def range(self, t0, t1):
+                return [x for x in self.segments if x.wall_end > t0 and x.wall_start < t1]
+
+        now = time.time()
+        segs = [Segment(Path(tmp) / f"s{i}.ts", now - 40 + i * 2, now - 38 + i * 2) for i in range(20)]
+        a.channels["x"] = type("Ch", (), {"recorder": Rec(segs)})()
+        m = Moment("x", now - 10, now - 7, 5.0, now - 25, now - 3, [], {})
+        seen = []
+
+        async def fake_cut(segments, clip_dir):
+            seen.append([x.path.name for x in segments])
+            raise RuntimeError("stop after cut")
+
+        orig, app_mod.cut_source = app_mod.cut_source, fake_cut
+        try:
+            for x in segs[5:]:
+                x.path.write_bytes(b"x")
+            try:
+                asyncio.run(a.process(a.store.add("x", m.start, m.end, 5.0), m, now))
+            except RuntimeError as e:
+                assert str(e) == "stop after cut", e
+            assert seen and all((Path(tmp) / n).exists() for n in seen[0]) and "s0.ts" not in seen[0], seen
+            for x in segs:
+                x.path.unlink(missing_ok=True)
+            try:
+                asyncio.run(a.process(a.store.add("x", m.start, m.end, 5.0), m, now))
+                raise AssertionError("must fail when the moment is gone from the buffer")
+            except RuntimeError as e:
+                assert "вытеснен" in str(e), e
+        finally:
+            app_mod.cut_source = orig
+        print("ok: partial buffer")
+
+
+test_partial_buffer()

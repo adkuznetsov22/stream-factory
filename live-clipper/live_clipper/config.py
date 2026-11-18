@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     admin_host: str = "0.0.0.0"
     admin_port: int = 8080
     admin_password: str | None = None
+    secret_key: str | None = None
+    backup_keep: int = 14
+    backup_interval_hours: float = 12
 
     # Discovery
     game_name: str = "Grand Theft Auto VI"

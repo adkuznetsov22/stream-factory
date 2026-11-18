@@ -15,10 +15,31 @@ def main():
     t.add_argument("--record", type=int, default=60)
     t.add_argument("--clip", type=int, default=30)
     sub.add_parser("discover", help="print streams that would be recorded")
+    pw = sub.add_parser("passwd", help="reset a user's password (prints a new random one if not given)")
+    pw.add_argument("login")
+    pw.add_argument("password", nargs="?")
+    sub.add_parser("backup", help="write a consistent copy of the database to <data>/backups")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     for name in ("httpx", "httpx2", "huggingface_hub"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    if args.cmd == "backup":
+        from .store import Store
+        print(Store(settings.data_dir / "clips.db").backup(settings.backup_keep))
+        return
+    if args.cmd == "passwd":
+        import secrets
+
+        from .auth import hash_password
+        from .store import Store
+        store = Store(settings.data_dir / "clips.db")
+        user = store.user_by_login(args.login)
+        if not user:
+            raise SystemExit(f"нет пользователя {args.login}")
+        new = args.password or secrets.token_urlsafe(10)
+        store.update_user(user["id"], pw_hash=hash_password(new), active=1)
+        print(f"пароль {user['login']}: {new}")
+        return
     app = App(settings)
     if args.cmd == "run":
         asyncio.run(app.run())

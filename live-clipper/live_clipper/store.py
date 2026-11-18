@@ -1,13 +1,22 @@
+import base64
 import json
 import sqlite3
 import time
 from pathlib import Path
+
+from cryptography.fernet import Fernet
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS clips (
     id INTEGER PRIMARY KEY, login TEXT, moment_start REAL, moment_end REAL, score REAL,
     title TEXT, path TEXT, status TEXT, published TEXT, timings TEXT, created_at REAL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, role TEXT DEFAULT 'moderator', pw_hash TEXT,
+    active INTEGER DEFAULT 1, created_at REAL, last_login_at REAL);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, user_login TEXT, action TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts);
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY, name TEXT, game_name TEXT, language TEXT DEFAULT 'RU', min_viewers INTEGER DEFAULT 5000,
     max_streams INTEGER DEFAULT 8, auto_discover INTEGER DEFAULT 1, created_at REAL);
@@ -53,8 +62,13 @@ def _decode(row: dict) -> dict:
     return row
 
 
+SECRET_SETTINGS = {"openai_api_key", "openrouter_api_key"}
+
+
 class Store:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, secret: bytes | None = None):
+        self.path = path
+        self.fernet = Fernet(base64.urlsafe_b64encode(secret)) if secret else None
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -65,9 +79,49 @@ class Store:
                 if col not in have:
                     self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         self.db.commit()
+        self.migrate_encryption()
+
+    # ---- encryption of stored keys (targets.config, secret settings) ----
+    def _enc(self, text: str) -> str:
+        return "enc:" + self.fernet.encrypt(text.encode()).decode() if self.fernet else text
+
+    def _dec(self, text):
+        if isinstance(text, str) and text.startswith("enc:") and self.fernet:
+            return self.fernet.decrypt(text[4:].encode()).decode()
+        return text
+
+    def migrate_encryption(self):
+        if not self.fernet:
+            return
+        for r in self.db.execute("SELECT id, config FROM targets WHERE config IS NOT NULL AND config NOT LIKE 'enc:%'").fetchall():
+            self.db.execute("UPDATE targets SET config = ? WHERE id = ?", (self._enc(r["config"]), r["id"]))
+        for r in self.db.execute("SELECT key, value FROM settings").fetchall():
+            if r["key"] in SECRET_SETTINGS and not r["value"].startswith("enc:"):
+                self.db.execute("UPDATE settings SET value = ? WHERE key = ?", (self._enc(r["value"]), r["key"]))
+        self.db.commit()
+
+    def backup(self, keep: int = 14) -> Path:
+        """Consistent online copy of the database into <data>/backups, oldest copies are pruned."""
+        folder = self.path.parent / "backups"
+        folder.mkdir(exist_ok=True)
+        dest = folder / time.strftime("clips-%Y%m%d-%H%M%S.db")
+        dst = sqlite3.connect(dest)
+        try:
+            self.db.backup(dst)
+        finally:
+            dst.close()
+        for old in sorted(folder.glob("clips-*.db"))[:-max(keep, 1)]:
+            old.unlink(missing_ok=True)
+        return dest
 
     def rows(self, sql: str, *args) -> list[dict]:
-        return [_decode(dict(r)) for r in self.db.execute(sql, args)]
+        out = []
+        for r in self.db.execute(sql, args):
+            d = dict(r)
+            if "config" in d:
+                d["config"] = self._dec(d["config"])
+            out.append(_decode(d))
+        return out
 
     def row(self, sql: str, *args) -> dict | None:
         r = self.rows(sql, *args)
@@ -78,6 +132,8 @@ class Store:
             return
         fields = {k: json.dumps(v, ensure_ascii=False) if k in JSON_FIELDS and v is not None else v
                   for k, v in fields.items()}
+        if table == "targets" and isinstance(fields.get("config"), str):
+            fields["config"] = self._enc(fields["config"])
         cols = ", ".join(f"{k} = ?" for k in fields)
         self.db.execute(f"UPDATE {table} SET {cols} WHERE {key} = ?", (*fields.values(), row_id))
         self.db.commit()
@@ -107,14 +163,42 @@ class Store:
 
     # settings
     def get_settings(self) -> dict:
-        return {r["key"]: json.loads(r["value"]) for r in self.db.execute("SELECT key, value FROM settings")}
+        return {r["key"]: json.loads(self._dec(r["value"])) for r in self.db.execute("SELECT key, value FROM settings")}
 
     def set_settings(self, values: dict):
         self.db.executemany(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [(k, json.dumps(v, ensure_ascii=False)) for k, v in values.items()],
+            [(k, self._enc(json.dumps(v, ensure_ascii=False)) if k in SECRET_SETTINGS else json.dumps(v, ensure_ascii=False))
+             for k, v in values.items()],
         )
         self.db.commit()
+
+    # users and audit
+    def users(self) -> list[dict]:
+        return self.rows("SELECT id, login, name, role, active, created_at, last_login_at FROM users ORDER BY id")
+
+    def user(self, user_id: int) -> dict | None:
+        return self.row("SELECT * FROM users WHERE id = ?", user_id)
+
+    def user_by_login(self, login: str) -> dict | None:
+        return self.row("SELECT * FROM users WHERE login = ?", login.strip().lower())
+
+    def add_user(self, login: str, name: str, role: str, pw_hash: str) -> int:
+        cur = self.db.execute("INSERT INTO users (login, name, role, pw_hash, active, created_at) VALUES (?,?,?,?,1,?)",
+                              (login.strip().lower(), name, role, pw_hash, time.time()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def update_user(self, user_id: int, **fields):
+        self._update("users", user_id, fields)
+
+    def log(self, user: dict | None, action: str, detail: str = ""):
+        self.execute("INSERT INTO audit (ts, user_id, user_login, action, detail) VALUES (?,?,?,?,?)", time.time(),
+                     user["id"] if user else None, user["login"] if user else "system", action, detail[:300])
+
+    def audit(self, limit: int = 200, before: int = 0) -> list[dict]:
+        return self.rows("SELECT * FROM audit" + (" WHERE id < ?" if before else "") + " ORDER BY id DESC LIMIT ?",
+                         *([before] if before else []), min(limit, 500))
 
     # projects
     def projects(self) -> list[dict]:
@@ -157,7 +241,8 @@ class Store:
         return self.row("SELECT * FROM targets WHERE id = ?", target_id)
 
     def add_target(self, **fields) -> int:
-        fields = {**fields, "config": json.dumps(fields.get("config") or {}, ensure_ascii=False), "created_at": time.time()}
+        fields = {**fields, "config": self._enc(json.dumps(fields.get("config") or {}, ensure_ascii=False)),
+                  "created_at": time.time()}
         cur = self.db.execute(
             f"INSERT INTO targets ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values())
         )

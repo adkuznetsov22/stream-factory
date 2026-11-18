@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Выкладка на сервер с вашего компьютера:  ./deploy/deploy.sh user@host [/opt/live-clipper] [--gpu]
+# Делает бэкап базы, копирует код (без data, .env и секретов), пересобирает и перезапускает контейнеры, ждёт healthcheck.
+set -euo pipefail
+HOST="${1:?usage: deploy.sh user@host [dir] [--gpu]}"
+APP_DIR="${2:-/opt/live-clipper}"
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.prod.yml"
+[ "${3:-}" = "--gpu" ] && COMPOSE="$COMPOSE -f deploy/docker-compose.gpu.yml"
+cd "$(dirname "$0")/.."
+
+ssh "$HOST" "test -f $APP_DIR/.env" || { echo "На сервере нет $APP_DIR/.env: скопируйте .env.production.example в $APP_DIR/.env и заполните (см. docs/DEPLOY.md)"; exit 1; }
+if ssh "$HOST" "cd $APP_DIR && $COMPOSE ps --status running -q clipper | grep -q ."; then
+  echo "→ бэкап базы перед выкладкой"
+  ssh "$HOST" "cd $APP_DIR && $COMPOSE exec -T clipper python -m live_clipper backup"
+fi
+echo "→ копирование кода"
+rsync -az --delete \
+  --exclude '.venv' --exclude 'data' --exclude '.env' --exclude '.env.*' --exclude 'node_modules' --exclude 'web/node_modules' \
+  --exclude 'live_clipper/static/dist' --exclude '__pycache__' --exclude '.git' --exclude '*.pyc' \
+  ./ "$HOST:$APP_DIR/"
+echo "→ сборка и запуск"
+ssh "$HOST" "cd $APP_DIR && $COMPOSE up -d --build"
+echo "→ ожидание готовности"
+for i in $(seq 1 40); do
+  state=$(ssh "$HOST" "cd $APP_DIR && docker inspect --format '{{.State.Health.Status}}' \$($COMPOSE ps -q clipper)" 2>/dev/null || echo starting)
+  [ "$state" = healthy ] && { echo "✔ сервис работает"; ssh "$HOST" "cd $APP_DIR && $COMPOSE ps"; exit 0; }
+  sleep 5
+done
+echo "✘ сервис не стал healthy за 200 с. Логи: ssh $HOST 'cd $APP_DIR && $COMPOSE logs --tail=100 clipper'"; exit 1

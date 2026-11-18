@@ -1,5 +1,6 @@
 """Admin panel API: served by uvicorn inside the same event loop as the pipeline."""
 import asyncio
+import re
 import hashlib
 import hmac
 import json
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import policy
+from .auth import ROLES, SESSION_DAYS, hash_password, make_token, parse_token, verify_password
 from .config import EDITABLE, SECRET_FIELDS
 from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
 from .render import LAYOUTS
@@ -89,24 +91,53 @@ def status(app: "App") -> dict:
 
 def create_api(app: "App") -> FastAPI:
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    token = hmac.new(app.admin_password.encode(), b"live-clipper-admin", hashlib.sha256).hexdigest()
     store = app.store
+    owner_only = [(re.compile(r"^/api/(users|audit|alerts)"), None), (re.compile(r"^/api/(targets|projects|streamers)"), "write"),
+                  (re.compile(r"^/api/settings"), "write")]
+
+    def current_user(request: Request) -> dict | None:
+        return parse_token(app.secret, request.cookies.get(COOKIE, ""), store.user)
+
+    def require_owner(request: Request):
+        if (request.state.user or {}).get("role") != "owner":
+            raise HTTPException(403, "только для владельца")
 
     @api.middleware("http")
     async def auth(request: Request, call_next):
-        path = request.url.path
+        path, method = request.url.path, request.method
+        request.state.user = None
         if (path.startswith("/api/") or path.startswith("/media/")) and path != "/api/login":
-            if not hmac.compare_digest(request.cookies.get(COOKIE, ""), token):
+            user = request.state.user = current_user(request)
+            if not user:
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
-        return await call_next(request)
+            if user["role"] != "owner":
+                for rx, mode in owner_only:
+                    if rx.match(path) and (mode is None or method != "GET"):
+                        return JSONResponse({"detail": "только для владельца"}, status_code=403)
+        response = await call_next(request)
+        user = request.state.user
+        if user and method in ("POST", "PUT", "PATCH", "DELETE") and path != "/api/logout" and response.status_code < 400:
+            store.log(user, f"{method} {path}")
+        return response
+
+    @api.get("/healthz")
+    async def healthz():
+        return {"ok": True}
 
     @api.post("/api/login")
-    async def login(password: str = Body(embed=True)):
-        if not hmac.compare_digest(password, app.admin_password):
+    async def login(request: Request, body: dict = Body()):
+        login_name = str(body.get("login") or "admin").strip().lower()
+        user = store.user_by_login(login_name)
+        if not user or not user["active"] or not verify_password(str(body.get("password", "")), user["pw_hash"]):
             await asyncio.sleep(1)
-            raise HTTPException(401, "неверный пароль")
-        resp = JSONResponse({"ok": True})
-        resp.set_cookie(COOKIE, token, max_age=30 * 86400, httponly=True, samesite="lax")
+            store.log(None, "login_failed", login_name)
+            raise HTTPException(401, "неверный логин или пароль")
+        store.update_user(user["id"], last_login_at=time.time())
+        store.log(user, "login")
+        resp = JSONResponse({"ok": True, "role": user["role"]})
+        secure = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
+        resp.set_cookie(COOKIE, make_token(app.secret, user["id"], user["pw_hash"]), max_age=SESSION_DAYS * 86400,
+                        httponly=True, samesite="lax", secure=secure)
         return resp
 
     @api.post("/api/logout")
@@ -114,6 +145,73 @@ def create_api(app: "App") -> FastAPI:
         resp = JSONResponse({"ok": True})
         resp.delete_cookie(COOKIE)
         return resp
+
+    @api.get("/api/me")
+    async def me(request: Request):
+        u = request.state.user
+        return {"id": u["id"], "login": u["login"], "name": u["name"], "role": u["role"]}
+
+    @api.post("/api/me/password")
+    async def my_password(request: Request, body: dict = Body()):
+        u = request.state.user
+        if not verify_password(str(body.get("old", "")), u["pw_hash"]):
+            raise HTTPException(400, "старый пароль неверен")
+        new = str(body.get("new", ""))
+        if len(new) < 8:
+            raise HTTPException(400, "пароль не короче 8 символов")
+        store.update_user(u["id"], pw_hash=hash_password(new))
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(COOKIE)
+        return resp
+
+    # ---- team (owner only, enforced in middleware) ----
+    @api.get("/api/users")
+    async def users():
+        return store.users()
+
+    @api.post("/api/users")
+    async def add_user(body: dict = Body()):
+        login_name = str(body.get("login", "")).strip().lower()
+        password = str(body.get("password", ""))
+        role = body.get("role", "moderator")
+        if not re.fullmatch(r"[a-z0-9_.-]{3,32}", login_name):
+            raise HTTPException(400, "логин: 3–32 символа, латиница, цифры и _ . -")
+        if len(password) < 8:
+            raise HTTPException(400, "пароль не короче 8 символов")
+        if role not in ROLES:
+            raise HTTPException(400, "роль: owner | moderator")
+        if store.user_by_login(login_name):
+            raise HTTPException(400, "такой логин уже есть")
+        uid = store.add_user(login_name, str(body.get("name") or login_name)[:60], role, hash_password(password))
+        return next(u for u in store.users() if u["id"] == uid)
+
+    @api.put("/api/users/{user_id}")
+    async def put_user(user_id: int, request: Request, body: dict = Body()):
+        target = store.user(user_id)
+        if not target:
+            raise HTTPException(404, "пользователь не найден")
+        fields = {}
+        if "name" in body:
+            fields["name"] = str(body["name"])[:60]
+        if "role" in body:
+            if body["role"] not in ROLES:
+                raise HTTPException(400, "роль: owner | moderator")
+            fields["role"] = body["role"]
+        if "active" in body:
+            fields["active"] = int(bool(body["active"]))
+        if "password" in body and body["password"]:
+            if len(str(body["password"])) < 8:
+                raise HTTPException(400, "пароль не короче 8 символов")
+            fields["pw_hash"] = hash_password(str(body["password"]))
+        owners_left = [u for u in store.users() if u["role"] == "owner" and u["active"] and u["id"] != user_id]
+        if (fields.get("role") == "moderator" or fields.get("active") == 0) and target["role"] == "owner" and not owners_left:
+            raise HTTPException(400, "нельзя убрать последнего владельца")
+        store.update_user(user_id, **fields)
+        return next(u for u in store.users() if u["id"] == user_id)
+
+    @api.get("/api/audit")
+    async def audit(limit: int = 200, before: int = 0):
+        return store.audit(limit, before)
 
     @api.get("/api/status")
     async def get_status():
@@ -456,8 +554,9 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- settings ----
     @api.get("/api/settings")
-    async def get_settings():
-        return {k: mask(k, getattr(app.s, k)) for k in EDITABLE}
+    async def get_settings(request: Request):
+        hide = request.state.user["role"] != "owner"
+        return {k: ("••••" if hide and k in SECRET_FIELDS and getattr(app.s, k) else mask(k, getattr(app.s, k))) for k in EDITABLE}
 
     @api.put("/api/settings")
     async def put_settings(values: dict = Body()):
@@ -469,13 +568,14 @@ def create_api(app: "App") -> FastAPI:
         return await get_settings()
 
     # ---- targets ----
-    def target_out(t: dict) -> dict:
-        return {**t, "config": {k: mask(k, v) for k, v in (t["config"] or {}).items()}, "policy": policy.normalize(t.get("policy")),
+    def target_out(t: dict, hide: bool = False) -> dict:
+        return {**t, "config": {k: ("••••" if hide and v else mask(k, v)) for k, v in (t["config"] or {}).items()}, "policy": policy.normalize(t.get("policy")),
                 "default_caption": CAPTIONS[t["kind"]], "plan": app.publisher.plan(t)}
 
     @api.get("/api/targets")
-    async def targets(project: int = 0):
-        return {"fields": FIELDS, "captions": CAPTIONS, "targets": [target_out(t) for t in store.targets(project_id=project)],
+    async def targets(request: Request, project: int = 0):
+        hide = request.state.user["role"] != "owner"
+        return {"fields": FIELDS, "captions": CAPTIONS, "targets": [target_out(t, hide) for t in store.targets(project_id=project)],
                 "policy": {"categories": policy.CATEGORIES, "themes": policy.THEMES, "presets": policy.PRESETS}}
 
     def target_fields(body: dict, old: dict | None = None) -> dict:
