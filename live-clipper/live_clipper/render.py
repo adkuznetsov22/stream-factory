@@ -106,8 +106,8 @@ def group_lines(words: list[tuple[float, float, str]]) -> list[dict]:
             groups[-1].append(w)
         else:
             groups.append([w])
-    return [{"start": round(g[0][0], 2), "end": round(g[-1][1] + 0.15, 2), "text": " ".join(x[2] for x in g)}
-            for g in groups]
+    return [{"start": round(g[0][0], 2), "end": round(g[-1][1] + 0.15, 2), "text": " ".join(x[2] for x in g),
+             "words": [[round(x[0], 2), round(x[1], 2), x[2]] for x in g]} for g in groups]
 
 
 def mask_profanity(text: str) -> str:
@@ -137,19 +137,32 @@ def _ass_time(t: float) -> str:
 
 
 def build_ass(lines: list[dict], path: Path, t0: float, t1: float, margin_v: int, mask: bool, family: str = "DejaVu Sans"):
+    """Word-by-word captions: the spoken word lights up yellow, each phrase pops in. Falls back to plain text if edited."""
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Sub,{family},76,&H00FFFFFF,&H0000FFFF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,7,3,8,50,50,{margin_v},1",
+        f"Style: Sub,{family},88,&H0000E5FF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,8,4,8,40,40,{margin_v},1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    pop = r"{\fscx118\fscy118\t(0,140,\fscx100\fscy100)}"
     for ln in lines:
         if ln["end"] <= t0 or ln["start"] >= t1 or not ln["text"].strip():
             continue
-        text = mask_profanity(ln["text"]) if mask else ln["text"]
-        text = text.upper().replace("{", "(").replace("}", ")").replace("\n", " ")
+        clean = lambda x: (mask_profanity(x) if mask else x).upper().replace("{", "(").replace("}", ")").replace("\n", " ")
+        words = ln.get("words") or []
+        if words and " ".join(w[2] for w in words) == ln["text"]:
+            parts, cursor = [], ln["start"]
+            for ws, we, w in words:
+                gap = max(ws - cursor, 0)
+                if gap > 0.02:
+                    parts.append(r"{\k%d}" % round(gap * 100))
+                parts.append(r"{\k%d}%s " % (max(round((we - ws) * 100), 1), clean(w)))
+                cursor = we
+            text = pop + "".join(parts).strip()
+        else:
+            text = pop + r"{\1c&H00FFFFFF&}" + clean(ln["text"])
         out.append(f"Dialogue: 0,{_ass_time(ln['start'] - t0)},{_ass_time(ln['end'] - t0)},Sub,,0,0,0,,{text}")
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
@@ -190,6 +203,7 @@ def _blur_prefix(fps: int, boxes: list[list[float]]) -> str:
 
 def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, int]:
     fps = s.output_fps
+    dur = max(spec.trim_end - spec.trim_start, 1.0)
     pre = _blur_prefix(fps, spec.blur)
     cam = spec.facecam if spec.layout == "facecam" and spec.facecam else None
     if cam:
@@ -208,7 +222,8 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         chain = (
             f"{pre}split=2[a][b];"
             f"[a]scale=-2:480,crop=270:480,boxblur=10:1,scale={W}:{H},eq=brightness=-0.12[bg];"
-            f"[b]scale=-2:{gh},crop={W}:{gh}[fg];[bg][fg]overlay=0:(H-h)/2[base];"
+            f"[b]scale=-2:{gh},crop={W}:{gh},scale=w='{W}*(1+0.09*t/{dur:.2f})':h='{gh}*(1+0.09*t/{dur:.2f})':eval=frame,"
+            f"crop={W}:{gh}[fg];[bg][fg]overlay=0:(H-h)/2[base];"
         )
         title_y, sub_margin = max((H - gh) // 2 - 330, 60), (H - gh) // 2 + gh + 40
     font, family = resolve_font(s.font_file)
@@ -219,14 +234,17 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         (clip_dir / "title.txt").write_text("\n".join(lines), encoding="utf-8")
         size = min(68, int(960 / (0.66 * max(len(x) for x in lines))))
         filters.append(f"drawtext=fontfile={font}:textfile=title.txt:fontsize={size}:fontcolor=white:line_spacing=12:"
-                       f"box=1:boxcolor=black@0.6:boxborderw=26:x=(w-text_w)/2:y={title_y}")
+                       f"box=1:boxcolor=black@0.62:boxborderw=26:x=(w-text_w)/2:y={title_y}:enable='lt(t,4.5)'")
     (clip_dir / "credit.txt").write_text(spec.credit, encoding="utf-8")
     filters.append(f"drawtext=fontfile={font}:textfile=credit.txt:fontsize=40:fontcolor=white@0.85:"
                    f"shadowcolor=black:shadowx=3:shadowy=3:x=(w-text_w)/2:y=h-150")
     if spec.subtitles and spec.lines:
         build_ass(spec.lines, clip_dir / "subs.ass", spec.trim_start, spec.trim_end, sub_margin, s.mask_subtitles, family)
         filters.append(f"ass=subs.ass:fontsdir={Path(font).parent}")
-    return chain + "[base]" + ",".join(filters) + "[v]", sub_margin
+    grade = "eq=contrast=1.05:saturation=1.18,unsharp=5:5:0.5:5:5:0.0"
+    bar = f"color=c=0xFF3D8B:s={W}x14:r={fps}:d={dur:.2f}[bar]"
+    return (chain + f"[base]{grade}," + ",".join(filters) + "[v0];" + bar +
+            f";[v0][bar]overlay=x='-w+w*t/{dur:.2f}':y={H}-14:shortest=1[v]"), sub_margin
 
 
 def _encoder_args(s: Settings) -> list[str]:
@@ -240,8 +258,8 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
     await run_ffmpeg(
         ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", "src.ts",
          "-filter_complex", vf, "-map", "[v]", "-map", "0:a:0?", *_encoder_args(s), "-pix_fmt", "yuv420p",
-         *(["-af", ",".join(f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
-                           for a, b in spec.mute)] if spec.mute else []),
+         "-af", ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
+                          for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=11"]),
          "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "clip.tmp.mp4"],
         clip_dir,
     )
