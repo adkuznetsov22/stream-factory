@@ -6,7 +6,9 @@ import { Badge, Card, CardHeader, PageHeader, Sparkline, Stat, type Tone } from 
 
 const STATE_TONE: Record<string, Tone> = { ready: "ok", publishing: "info", off: "muted", paused: "warn", quiet: "muted", limit: "warn", interval: "muted", waiting: "muted", manual: "info" };
 
+const OWNER = () => localStorage.getItem("lc_role") === "owner";
 export default function Overview() {
+  const OWNER_ = OWNER();
   const s = useLive();
   const health = useApi<any>("/api/health");
   if (!s) return null;
@@ -21,7 +23,7 @@ export default function Overview() {
   const lat = health.data?.latency;
   return <>
     <PageHeader title="Обзор" hint="Что происходит прямо сейчас и что требует внимания." />
-    {setupLeft > 0 && <Card className="mb-5 border-accent/30">
+    {OWNER_ && setupLeft > 0 && <Card className="mb-5 border-accent/30">
       <CardHeader title={`Настройка: осталось ${setupLeft} из ${steps.length}`} hint="Без этих шагов сервис режет клипы, но не публикует их." />
       <div className="divide-y divide-line">{steps.map((x) => <Link key={x.text} to={x.to} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-panel2">
         {x.done ? <CheckCircle2 className="size-4 text-ok" /> : <Circle className="size-4 text-muted" />}<span className={x.done ? "text-muted line-through" : ""}>{x.text}</span></Link>)}</div>
@@ -48,7 +50,7 @@ export default function Overview() {
       </Card>
       <div className="space-y-5">
         <Card>
-          <CardHeader title="Площадки" right={<Link to="/targets" className="text-xs text-accent">настроить →</Link>} />
+          <CardHeader title="Площадки" right={OWNER_ ? <Link to="/targets" className="text-xs text-accent">настроить →</Link> : undefined} />
           {s.targets.length === 0 ? <div className="p-4 text-sm text-muted">Площадок нет.</div> :
             <div className="divide-y divide-line">{s.targets.map((t) => <div key={t.id} className="px-4 py-2.5">
               <div className="flex items-center gap-2"><span className="font-medium">{t.name}</span><Badge>{KIND_LABEL[t.kind]}</Badge><span className="flex-1" />
@@ -57,7 +59,7 @@ export default function Overview() {
             </div>)}</div>}
         </Card>
         <Card>
-          <CardHeader title="Требует внимания" right={<Link to="/health" className="text-xs text-accent">здоровье →</Link>} />
+          <CardHeader title="Требует внимания" right={OWNER_ ? <Link to="/health" className="text-xs text-accent">здоровье →</Link> : undefined} />
           {(health.data?.errors ?? []).length === 0 ? <div className="flex items-center gap-2 p-4 text-sm text-muted"><CheckCircle2 className="size-4 text-ok" />Ошибок за сутки нет</div> :
             <div className="divide-y divide-line">{health.data.errors.slice(0, 6).map((e: any, i: number) => <div key={i} className="flex gap-2 px-4 py-2.5 text-sm">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-err" /><div className="min-w-0"><div>{e.kind}: {e.place} <span className="text-muted">×{e.n} · {ago(e.last)}</span></div>

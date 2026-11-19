@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy, useEffect, useState, createContext, useContext } from "react";
 import { createRoot } from "react-dom/client";
-import { HashRouter, NavLink, Route, Routes } from "react-router-dom";
+import { HashRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { Activity, BarChart3, Brain as BrainIcon, Clapperboard, Gauge, HeartPulse, KeyRound, Layers, LogOut, UserCog, Pause, Play, Radio, Send, Settings2, Share2, Users } from "lucide-react";
 import "./index.css";
 import { api, getProject, prefetch, useApi, onUnauthorized, scopeStatus, setProject, useStatus, type Status } from "./api";
@@ -99,14 +99,14 @@ function Shell() {
             <Route path="/clips" element={<Clips />} />
             <Route path="/clips/:id" element={<Clips />} />
             <Route path="/publications" element={<Publications />} />
-            <Route path="/targets" element={<Targets />} />
+            <Route path="/targets" element={isOwner ? <Targets /> : <Navigate to="/" replace />} />
             <Route path="/streamers" element={<Streamers />} />
-            <Route path="/projects" element={<Projects />} />
-            <Route path="/team" element={<Team />} />
+            <Route path="/projects" element={isOwner ? <Projects /> : <Navigate to="/" replace />} />
+            <Route path="/team" element={isOwner ? <Team /> : <Navigate to="/" replace />} />
             <Route path="/stats" element={<Stats />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/health" element={<Health />} />
-            <Route path="/brain" element={<Brain />} />
+            <Route path="/settings" element={isOwner ? <SettingsPage /> : <Navigate to="/" replace />} />
+            <Route path="/health" element={isOwner ? <Health /> : <Navigate to="/" replace />} />
+            <Route path="/brain" element={isOwner ? <Brain /> : <Navigate to="/" replace />} />
           </Routes></Suspense>
         </div>
       </main>
