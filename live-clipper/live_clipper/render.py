@@ -114,18 +114,35 @@ def mask_profanity(text: str) -> str:
     return PROFANITY.sub(lambda m: m.group(0)[0] + "*" * (len(m.group(0)) - 1), text)
 
 
+FONT_FALLBACKS = (
+    "/usr/share/fonts/opentype/montserrat/Montserrat-ExtraBold.otf", "/usr/share/fonts/truetype/montserrat/Montserrat-ExtraBold.ttf",
+    "/usr/share/fonts/opentype/montserrat/Montserrat-Bold.otf", "/usr/share/fonts/truetype/montserrat/Montserrat-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+)
+
+
+def resolve_font(configured: str) -> tuple[str, str]:
+    """(font file for drawtext, family name for subtitles): the configured font, else the best one that is installed."""
+    for path in (configured, *FONT_FALLBACKS):
+        if Path(path).exists():
+            name = Path(path).stem
+            family = "Montserrat ExtraBold" if "Montserrat-ExtraBold" in name else "Montserrat" if "Montserrat" in name else "DejaVu Sans"
+            return path, family
+    return configured, "DejaVu Sans"
+
+
 def _ass_time(t: float) -> str:
     t = max(t, 0.0)
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def build_ass(lines: list[dict], path: Path, t0: float, t1: float, margin_v: int, mask: bool):
+def build_ass(lines: list[dict], path: Path, t0: float, t1: float, margin_v: int, mask: bool, family: str = "DejaVu Sans"):
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Sub,DejaVu Sans,84,&H00FFFFFF,&H0000FFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,{margin_v},1",
+        f"Style: Sub,{family},76,&H00FFFFFF,&H0000FFFF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,7,3,8,50,50,{margin_v},1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for ln in lines:
@@ -194,7 +211,7 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
             f"[b]scale=-2:{gh},crop={W}:{gh}[fg];[bg][fg]overlay=0:(H-h)/2[base];"
         )
         title_y, sub_margin = max((H - gh) // 2 - 330, 60), (H - gh) // 2 + gh + 40
-    font = s.font_file
+    font, family = resolve_font(s.font_file)
     filters = []
     if spec.overlay.strip():
         text = re.sub(r"[^\w\s.,!?…:;«»\"'()+%№-]", "", spec.overlay).strip()
@@ -205,9 +222,9 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
                        f"box=1:boxcolor=black@0.6:boxborderw=26:x=(w-text_w)/2:y={title_y}")
     (clip_dir / "credit.txt").write_text(spec.credit, encoding="utf-8")
     filters.append(f"drawtext=fontfile={font}:textfile=credit.txt:fontsize=40:fontcolor=white@0.85:"
-                   f"shadowcolor=black:shadowx=2:shadowy=2:x=(w-text_w)/2:y=h-150")
+                   f"shadowcolor=black:shadowx=3:shadowy=3:x=(w-text_w)/2:y=h-150")
     if spec.subtitles and spec.lines:
-        build_ass(spec.lines, clip_dir / "subs.ass", spec.trim_start, spec.trim_end, sub_margin, s.mask_subtitles)
+        build_ass(spec.lines, clip_dir / "subs.ass", spec.trim_start, spec.trim_end, sub_margin, s.mask_subtitles, family)
         filters.append(f"ass=subs.ass:fontsdir={Path(font).parent}")
     return chain + "[base]" + ",".join(filters) + "[v]", sub_margin
 

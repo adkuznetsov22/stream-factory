@@ -39,8 +39,8 @@ class Settings(BaseSettings):
     baseline_seconds: int = 300
     warmup_seconds: int = 60
     reaction_delay: float = 3.0
-    clip_before: float = 18.0
-    clip_after: float = 12.0
+    clip_before: float = 30.0
+    clip_after: float = 25.0
 
     # Render
     layout: str = "blur"  # blur | facecam
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     video_encoder: str = "libx264"  # libx264 | h264_nvenc
     output_fps: int = 30
     render_concurrency: int = 2
-    font_file: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    font_file: str = "/usr/share/fonts/opentype/montserrat/Montserrat-ExtraBold.otf"
     subtitles: bool = True
     mask_subtitles: bool = True
     source_padding: float = 15.0
