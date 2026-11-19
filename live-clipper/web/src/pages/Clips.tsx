@@ -211,9 +211,9 @@ export default function Clips() {
     </div>
     <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[360px_1fr]">
       <Card className="min-h-0 overflow-y-auto">
-        {items.length > 0 && <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
-          <button className="text-muted hover:text-fg" onClick={() => setSel(sel.size === items.length ? new Set() : new Set(items.map((c) => c.id)))}>{sel.size === items.length ? "снять выбор" : "выбрать все"}</button>
-          {sel.size > 0 && <><span className="text-muted">выбрано {sel.size}</span><span className="flex-1" />
+        {items.length > 0 && <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
+          <button className="text-muted hover:text-fg" onClick={() => setSel(sel.size === items.length ? new Set() : new Set(items.map((c) => c.id)))}><span className="whitespace-nowrap">{sel.size === items.length ? "снять выбор" : "выбрать все"}</span></button>
+          {sel.size > 0 && <><span className="whitespace-nowrap text-muted">выбрано {sel.size}</span><span className="flex-1" />
             <Button size="sm" variant="primary" icon={<Send className="size-3.5" />} onClick={() => { setPickT((targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1).map((t: any) => t.id)); setPubOpen(true); }}>Опубликовать</Button>
             <Button size="sm" variant="danger" icon={<X className="size-3.5" />} onClick={async () => { if (!confirm(`Отклонить выбранные клипы (${sel.size})?`)) return;
               try { const r = await api<any>("/api/clips/batch", { body: { action: "reject", ids: [...sel] } }); toast(`Отклонено: ${r.done}`); setSel(new Set()); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>Отклонить</Button></>}
