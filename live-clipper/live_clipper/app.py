@@ -286,6 +286,10 @@ class App:
     async def render_worker(self):
         while True:
             kind, clip_id, m, queued_at = await self.queue.get()
+            if kind == "new" and time.time() - queued_at > self.s.max_render_queue_sec:
+                self.store.update(clip_id, status="expired", error="момент устарел в очереди рендера, клип не собирался")
+                log.info("клип #%d пропущен: ждал рендер %.0f с", clip_id, time.time() - queued_at)
+                continue
             self.rendering.add(clip_id)
             self.store.update(clip_id, status="rendering")
             try:
@@ -401,9 +405,19 @@ class App:
                 log.exception("cleanup failed")
             await asyncio.sleep(600)
 
+    def expire_review(self) -> int:
+        """Clips nobody decided on within review_ttl_min go to 'expired' so the queue stays reviewable."""
+        cur = self.store.execute(
+            "UPDATE clips SET status = 'expired' WHERE status = 'ready' AND created_at < ? AND NOT EXISTS "
+            "(SELECT 1 FROM publications p WHERE p.clip_id = clips.id)", time.time() - self.s.review_ttl_min * 60)
+        return cur.rowcount
+
     def cleanup(self):
         now = time.time()
         removed = 0
+        expired = self.expire_review()
+        if expired:
+            log.info("очередь: %d клипов просрочено (старше %.0f мин без решения)", expired, self.s.review_ttl_min)
         for c in self.store.rows("SELECT id, status, path, src_path, created_at FROM clips WHERE path IS NOT NULL "
                                  "OR src_path IS NOT NULL"):
             age = now - c["created_at"]

@@ -37,6 +37,25 @@ async def grab_frame(src: Path, out: Path, width: int = 960, at: float = 0.0):
     os.replace(tmp, out)
 
 
+async def best_thumb(video: Path, out: Path, duration: float):
+    """Thumbnail from the most detailed of a few frames (the first second is often black or a fade)."""
+    best, best_size = None, -1
+    for i, at in enumerate(t for t in (1.0, 3.0, 5.0, 8.0, 11.0) if t < max(duration - 0.5, 1.5)):
+        tmp = out.with_name(f"thumb{i}.tmp.jpg")
+        try:
+            await grab_frame(video, tmp, width=360, at=at)
+        except Exception:
+            continue
+        size = tmp.stat().st_size
+        if size > best_size:
+            best, best_size = tmp, size
+    for f in out.parent.glob("thumb*.tmp.jpg"):
+        if f != best:
+            f.unlink(missing_ok=True)
+    if best:
+        os.replace(best, out)
+
+
 class Transcriber:
     def __init__(self, s: Settings):
         self.s = s
@@ -199,5 +218,5 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
         clip_dir,
     )
     os.replace(clip_dir / "clip.tmp.mp4", clip_dir / "clip.mp4")
-    await grab_frame(clip_dir / "clip.mp4", clip_dir / "thumb.jpg", width=360, at=1.0)
+    await best_thumb(clip_dir / "clip.mp4", clip_dir / "thumb.jpg", spec.trim_end - spec.trim_start)
     return clip_dir / "clip.mp4"

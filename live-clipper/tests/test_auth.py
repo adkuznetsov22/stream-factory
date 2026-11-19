@@ -153,3 +153,55 @@ def test_settings_put_get():
 
 
 test_settings_put_get()
+
+
+def test_review_expiry_and_stale_queue():
+    import asyncio
+    import time
+    from live_clipper.detector import Moment
+    with tempfile.TemporaryDirectory() as tmp:
+        a, _ = make(tmp)
+        s = a.s
+        old = a.store.add("x", 0, 1, 5.0)
+        fresh = a.store.add("x", 0, 1, 5.0)
+        pub = a.store.add("x", 0, 1, 5.0)
+        for cid, age in ((old, 3 * 3600), (fresh, 60), (pub, 3 * 3600)):
+            a.store.update(cid, status="ready", created_at=time.time() - age)
+        t = a.store.add_target(kind="telegram", name="t", config={"chat_id": "c"})
+        a.store.add_publication(pub, t)
+        assert a.expire_review() == 1
+        st = {c: a.store.clip(c)["status"] for c in (old, fresh, pub)}
+        assert st == {old: "expired", fresh: "ready", pub: "ready"}, st
+
+        stale = a.store.add("x", 0, 1, 5.0)
+        m = Moment("x", 0, 1, 5.0, 0, 1, [], {})
+
+        async def run():
+            a.queue.put_nowait(("new", stale, m, time.time() - s.max_render_queue_sec - 5))
+            w = asyncio.create_task(a.render_worker())
+            await asyncio.sleep(0.3)
+            w.cancel()
+        asyncio.run(run())
+        c = a.store.clip(stale)
+        assert c["status"] == "expired" and "очереди" in c["error"], c
+        print("ok: review expiry, stale queue skip")
+
+
+def test_best_thumb():
+    import asyncio
+    import subprocess
+    from live_clipper.render import best_thumb
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        # first 2.5 s are black, then a detailed test pattern
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=360x640:d=2.5:r=25",
+                        "-f", "lavfi", "-i", "testsrc2=s=360x640:d=10:r=25", "-filter_complex", "[0][1]concat=n=2:v=1:a=0[v]",
+                        "-map", "[v]", "-pix_fmt", "yuv420p", str(d / "clip.mp4")], check=True)
+        asyncio.run(best_thumb(d / "clip.mp4", d / "thumb.jpg", 12.5))
+        assert (d / "thumb.jpg").stat().st_size > 8000, (d / "thumb.jpg").stat().st_size
+        assert not list(d.glob("thumb*.tmp.jpg"))
+        print("ok: best thumb skips black start")
+
+
+test_review_expiry_and_stale_queue()
+test_best_thumb()

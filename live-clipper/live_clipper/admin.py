@@ -258,6 +258,7 @@ def create_api(app: "App") -> FastAPI:
             "review": "status = 'ready' AND path IS NOT NULL AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id)",
             "published": "status = 'published'", "rejected": "status = 'rejected'", "errors": "status = 'error'",
             "processing": "status IN ('detected', 'rendering')", "duplicates": "duplicate_of IS NOT NULL",
+            "expired": "status = 'expired'",
         }
         if view in views:
             where.append(views[view])

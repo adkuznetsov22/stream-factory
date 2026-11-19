@@ -6,8 +6,8 @@ import { useLive } from "../main";
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, Segmented, Select, Textarea, Toggle, cx, useAction, type Tone } from "../ui";
 
 const STATUS: Record<string, [string, Tone]> = { detected: ["в очереди", "muted"], rendering: ["собирается", "warn"], ready: ["готов", "info"],
-  published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], error: ["ошибка", "err"] };
-const VIEWS = [["review", "Ждут решения"], ["", "Все"], ["published", "Опубликованы"], ["processing", "Собираются"], ["duplicates", "Дубли"], ["rejected", "Отклонены"], ["errors", "Ошибки"]] as const;
+  published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], expired: ["просрочен", "muted"], error: ["ошибка", "err"] };
+const VIEWS = [["review", "Ждут решения"], ["", "Все"], ["published", "Опубликованы"], ["processing", "Собираются"], ["duplicates", "Дубли"], ["rejected", "Отклонены"], ["expired", "Просрочены"], ["errors", "Ошибки"]] as const;
 const PUB: Record<string, [string, Tone]> = { queued: ["в очереди", "warn"], publishing: ["загружается", "info"], done: ["опубликован", "ok"], error: ["ошибка", "err"], deleted: ["удалён", "muted"] };
 const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
@@ -193,7 +193,8 @@ export default function Clips() {
     </div>
     <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[360px_1fr]">
       <Card className="min-h-0 overflow-y-auto">
-        {items.length === 0 ? <Empty icon={<Check className="size-8" />} title={view === "review" ? "Всё разобрано" : "Клипов нет"}>{view === "review" ? "Новые клипы появятся здесь сразу после нарезки." : ""}</Empty>
+        {list.loading && !list.data ? <div className="grid place-items-center py-16 text-sm text-muted">Загружаю клипы…</div>
+          : items.length === 0 ? <Empty icon={<Check className="size-8" />} title={view === "review" ? "Всё разобрано" : "Клипов нет"}>{view === "review" ? "Новые клипы появятся здесь сразу после нарезки." : ""}</Empty>
           : items.map((c) => <Row key={c.id} c={c} active={c.id === current} onClick={() => nav(`/clips/${c.id}`)} />)}
         {items.length > 0 && <div className="p-3 text-center text-[11px] text-muted">J / K — следующий / предыдущий · P — опубликовать · R — отклонить</div>}
       </Card>
