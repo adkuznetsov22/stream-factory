@@ -205,3 +205,27 @@ def test_best_thumb():
 
 test_review_expiry_and_stale_queue()
 test_best_thumb()
+
+
+def test_bulk_reject():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"x")
+        ids = []
+        for score, judge, safety in ((3.0, None, {}), (30.0, {"virality": 80}, {}), (3.0, {"virality": 30}, {"categories": {"gambling": {"level": 2}}}),
+                                     (3.0, {"virality": 30}, {"categories": {}})):
+            cid = a.store.add("x", 0, 1, score)
+            a.store.update(cid, status="ready", path=str(d / "clip.mp4"), judge=judge, safety=safety, created_at=time.time())
+            ids.append(cid)
+        r = c.post("/api/clips/bulk", json={"action": "reject", "below": 50, "dry_run": True}).json()
+        assert r["count"] == 3 and r["of"] == 4, r
+        assert all(a.store.clip(i)["status"] == "ready" for i in ids)
+        r = c.post("/api/clips/bulk", json={"action": "reject", "below": 50, "flagged_only": True}).json()
+        assert r["count"] == 1 and a.store.clip(ids[2])["status"] == "rejected" and a.store.clip(ids[0])["status"] == "ready", r
+        assert c.post("/api/clips/bulk", json={"action": "delete"}).status_code == 400
+        print("ok: bulk reject")
+
+
+test_bulk_reject()

@@ -57,6 +57,13 @@ export default function SettingsPage() {
           <Field label="Хранить неопубликованные клипы, ч">{n("retention_hours")}</Field>
           <Field label="Хранить опубликованные клипы, ч">{n("retention_published_hours")}</Field>
         </div></Card>
+      <Card><CardHeader title="Очередь и рассылка" hint="Чтобы очередь на одобрение не копилась и один клип не уходил на все аккаунты разом." />
+        <div className="grid gap-4 p-4 sm:grid-cols-2">
+          <Field label="Клип без решения просрочивается через, мин" hint="После этого уходит во вкладку «Просрочены».">{n("review_ttl_min")}</Field>
+          <Field label="Не собирать момент, если рендер ждал дольше, с" hint="Когда сервер не успевает, устаревшие моменты пропускаются.">{n("max_render_queue_sec")}</Field>
+          <Field label="Максимум площадок на один клип">{n("max_targets_per_clip")}</Field>
+          <Field label="Интервал между постами одного клипа, мин">{n("clip_stagger_min")}</Field>
+        </div></Card>
     </div>
   </>;
 }

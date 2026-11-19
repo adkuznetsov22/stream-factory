@@ -8,12 +8,12 @@ const LABEL: Record<string, [string, string]> = {
   bot_token: ["Токен бота", "@BotFather → /newbot → скопировать токен"], chat_id: ["Канал", "@username канала или числовой id -100…; бот должен быть админом с правом «Публикация сообщений»"],
   access_token: ["Токен VK", "права video, wall, groups, offline; аккаунт — админ сообщества"], group_id: ["ID сообщества", "цифры из адреса club123456"],
   client_id: ["OAuth Client ID", "Google Cloud → APIs & Services → Credentials"], client_secret: ["OAuth Client Secret", ""],
-  refresh_token: ["Refresh token", "OAuth Playground, scope youtube.upload (для удаления постов — youtube)"], privacy: ["Видимость", "public, unlisted или private"],
+  refresh_token: ["Refresh token", "скрипт youtube_token.py: права youtube.upload и youtube (для удаления постов и просмотров)"], privacy: ["Видимость", "public, unlisted или private"],
 };
 const HELP: Record<Kind, string> = {
   telegram: "1) Создайте бота в @BotFather. 2) Добавьте его в канал администратором с правом «Публикация сообщений». 3) Вставьте токен и @канал, нажмите «Проверить».",
   vk: "1) Сообщество с включёнными разделами «Видео» и «Клипы». 2) Токен админа сообщества с правами video, wall, groups, offline. 3) ID сообщества — цифры из club123456.",
-  youtube: "1) Проект в Google Cloud с YouTube Data API v3. 2) OAuth-клиент и refresh token. Пока проект не прошёл аудит Google, видео загружаются приватными. Квота ≈ 6 загрузок в сутки.",
+  youtube: "1) Проект в Google Cloud с YouTube Data API v3, экран согласия External, ваша почта в Test users. 2) OAuth-клиент типа Desktop app. 3) Refresh token получите скриптом youtube_token.py (инструкция в docs/TESTING.md). В режиме Testing токен живёт 7 дней. Квота: 100 загрузок в сутки на проект.",
 };
 const hours = Array.from({ length: 24 }, (_, i) => i);
 

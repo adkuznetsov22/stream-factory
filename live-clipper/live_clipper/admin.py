@@ -345,6 +345,37 @@ def create_api(app: "App") -> FastAPI:
             store.update(clip_id, status="ready")
         return await clip(clip_id)
 
+    @api.post("/api/clips/bulk")
+    async def bulk_clips(body: dict = Body()):
+        """Bulk decisions on the review queue: reject clips weaker than a virality bar, or only the stale ones."""
+        action = body.get("action")
+        if action not in ("reject", "expire"):
+            raise HTTPException(400, "action: reject | expire")
+        below = float(body.get("below", 0))
+        project = int(body.get("project") or 0)
+        login = str(body.get("login") or "")
+        flagged_only = bool(body.get("flagged_only"))
+        where = ["status = 'ready'", "path IS NOT NULL",
+                 "NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id)"]
+        args: list = []
+        if project:
+            where.append("project_id = ?"); args.append(project)
+        if login:
+            where.append("login = ?"); args.append(login)
+        rows = store.rows(f"SELECT id, score, judge, safety FROM clips WHERE {' AND '.join(where)} LIMIT 5000", *args)
+        ids = []
+        for r in rows:
+            j = r.get("judge") or {}
+            virality = j["virality"] if j.get("virality") is not None else min(100.0, 25 + (r["score"] or 0) * 5)
+            cats = ((r.get("safety") or {}).get("categories") or {})
+            flagged = any(v.get("level", 0) >= 1 for v in cats.values()) or bool((r.get("safety") or {}).get("profanity"))
+            if virality < below and (flagged or not flagged_only):
+                ids.append(r["id"])
+        if not body.get("dry_run") and ids:
+            q = ",".join("?" * len(ids))
+            store.execute(f"UPDATE clips SET status = ? WHERE id IN ({q})", "rejected" if action == "reject" else "expired", *ids)
+        return {"count": len(ids), "dry_run": bool(body.get("dry_run")), "of": len(rows)}
+
     @api.post("/api/clips/{clip_id}/reject")
     async def reject(clip_id: int):
         get_clip(clip_id)

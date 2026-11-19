@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Check, Clapperboard, Copy, Download, RefreshCw, RotateCcw, Scissors, Send, Sparkles, X } from "lucide-react";
-import { KIND_LABEL, ago, api, useApi, type Clip, type Kind } from "../api";
+import { Check, Clapperboard, Copy, Download, RefreshCw, RotateCcw, Scissors, Send, Sparkles, Trash2, X } from "lucide-react";
+import { KIND_LABEL, ago, api, getProject, useApi, type Clip, type Kind } from "../api";
 import { useLive } from "../main";
-import { Badge, Button, Card, CardHeader, Empty, Field, Input, Segmented, Select, Textarea, Toggle, cx, useAction, type Tone } from "../ui";
+import { Badge, Button, Card, CardHeader, Empty, Field, Input, Segmented, Select, Textarea, Toggle, cx, useAction, useToast, type Tone } from "../ui";
 
 const STATUS: Record<string, [string, Tone]> = { detected: ["в очереди", "muted"], rendering: ["собирается", "warn"], ready: ["готов", "info"],
   published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], expired: ["просрочен", "muted"], error: ["ошибка", "err"] };
@@ -166,7 +166,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
 }
 
 export default function Clips() {
-  const { id } = useParams(); const nav = useNavigate(); const live = useLive();
+  const { id } = useParams(); const nav = useNavigate(); const live = useLive(); const toast = useToast();
   const [view, setView] = useState<string>("review"); const [login, setLogin] = useState(""); const [sort, setSort] = useState("new"); const [minScore, setMinScore] = useState(0);
   const q = `/api/clips?view=${view}&login=${login}&sort=${sort}&min_score=${minScore}&limit=80`;
   const list = useApi<{ items: Clip[]; counts: Record<string, number> }>(q);
@@ -187,6 +187,15 @@ export default function Clips() {
         className={cx("rounded-lg px-3 py-1.5 text-xs font-medium", view === v ? "bg-panel2 text-fg" : "text-muted hover:text-fg")}>{label}
         {v && list.data?.counts[v] ? <span className="ml-1.5 text-muted">{list.data.counts[v]}</span> : null}</button>)}</div>
       <span className="flex-1" />
+      {view === "review" && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={async () => {
+        const v = prompt("Отклонить все клипы в очереди слабее этой виральности (0–100, обычно 40–50):", "45"); if (!v) return;
+        const below = +v; if (!(below > 0)) return;
+        const only = confirm("Только клипы с пометками (18+, реклама, мат)?\nOK — только с пометками, Отмена — все слабые.");
+        const body = { action: "reject", below, flagged_only: only, login, project: getProject() };
+        try { const pre = await api<any>("/api/clips/bulk", { body: { ...body, dry_run: true } });
+          if (!pre.count) { toast("Таких клипов нет", "warn"); return; }
+          if (!confirm(`Будет отклонено клипов: ${pre.count} из ${pre.of}. Продолжить?`)) return;
+          const r = await api<any>("/api/clips/bulk", { body }); toast(`Отклонено: ${r.count}`); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>Отклонить слабые…</Button>}
       <Select className="h-8 w-40 text-xs" value={login} onChange={(e) => setLogin(e.target.value)}><option value="">все стримеры</option>{logins.map((l) => <option key={l}>{l}</option>)}</Select>
       <Select className="h-8 w-36 text-xs" value={minScore} onChange={(e) => setMinScore(+e.target.value)}>{[0, 6, 8, 10, 15].map((v) => <option key={v} value={v}>{v ? `балл от ${v}` : "любой балл"}</option>)}</Select>
       <Select className="h-8 w-44 text-xs" value={sort} onChange={(e) => setSort(e.target.value)}><option value="new">сначала новые</option><option value="score">сначала сильные</option></Select>

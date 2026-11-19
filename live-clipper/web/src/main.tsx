@@ -52,7 +52,8 @@ function Login({ onDone }: { onDone: () => void }) {
 
 function Shell() {
   const { data: me } = useApi<Me>("/api/me");
-  const isOwner = me?.role === "owner";
+  if (me) localStorage.setItem("lc_role", me.role);
+  const isOwner = (me?.role ?? localStorage.getItem("lc_role")) === "owner";
   const { status: raw, connected } = useStatus();
   const { run, busy } = useAction();
   const project = getProject();
