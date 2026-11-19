@@ -188,6 +188,7 @@ class RenderSpec:
     lines: list[dict] = field(default_factory=list)
     blur: list[list[float]] = field(default_factory=list)
     mute: list[list[float]] = field(default_factory=list)
+    teaser: list[float] | None = None
 
 
 def _blur_prefix(fps: int, boxes: list[list[float]]) -> str:
@@ -241,7 +242,7 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
     if spec.subtitles and spec.lines:
         build_ass(spec.lines, clip_dir / "subs.ass", spec.trim_start, spec.trim_end, sub_margin, s.mask_subtitles, family)
         filters.append(f"ass=subs.ass:fontsdir={Path(font).parent}")
-    grade = "eq=contrast=1.05:saturation=1.18,unsharp=5:5:0.5:5:5:0.0"
+    grade = "eq=contrast=1.05:saturation=1.18"
     bar = f"color=c=0xFF3D8B:s={W}x14:r={fps}:d={dur:.2f}[bar]"
     return (chain + f"[base]{grade}," + ",".join(filters) + "[v0];" + bar +
             f";[v0][bar]overlay=x='-w+w*t/{dur:.2f}':y={H}-14:shortest=1[v]"), sub_margin
@@ -253,16 +254,55 @@ def _encoder_args(s: Settings) -> list[str]:
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]
 
 
+async def build_cold_open(clip_dir: Path, spec: RenderSpec) -> RenderSpec | None:
+    """Teaser of the peak first, then the whole clip: viewers see the payoff in second one and stay for the setup.
+    Returns a spec on the new timeline (cold.ts), or None when the source cannot be joined."""
+    a, b = spec.teaser
+    d, main = b - a, spec.trim_end - spec.trim_start
+    try:
+        t0, t1 = spec.trim_start, spec.trim_end
+        graph = ("[0:v]setpts=PTS-STARTPTS,split=2[v0][v1];[0:a]asetpts=PTS-STARTPTS,asplit=2[a0][a1];"
+                 f"[v0]trim=start={a:.2f}:end={b:.2f},setpts=PTS-STARTPTS[tv];[a0]atrim=start={a:.2f}:end={b:.2f},asetpts=PTS-STARTPTS[ta];"
+                 f"[v1]trim=start={t0:.2f}:end={t1:.2f},setpts=PTS-STARTPTS[mv];[a1]atrim=start={t0:.2f}:end={t1:.2f},asetpts=PTS-STARTPTS[ma];"
+                 "[tv][ta][mv][ma]concat=n=2:v=1:a=1[v][a]")
+        await run_ffmpeg(["-i", "src.ts", "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+                          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "cold.ts"], clip_dir)
+    except Exception:
+        log.warning("холодный старт не собрался, клип без него")
+        return None
+
+    def shift(ln: dict, base: float, lo: float, hi: float) -> dict | None:
+        if ln["end"] <= lo or ln["start"] >= hi:
+            return None
+        out = {**ln, "start": round(max(ln["start"], lo) - base, 2), "end": round(min(ln["end"], hi) - base, 2)}
+        if ln.get("words"):
+            out["words"] = [[round(x - base, 2), round(y - base, 2), w] for x, y, w in ln["words"]]
+        return out
+    lines = [x for ln in spec.lines if (x := shift(ln, a, a, b))]
+    lines += [x for ln in spec.lines if (x := shift(ln, spec.trim_start - d, spec.trim_start, spec.trim_end))]
+    mute = [[max(m0, a) - a, min(m1, b) - a] for m0, m1 in spec.mute if m1 > a and m0 < b]
+    mute += [[max(m0, spec.trim_start) - spec.trim_start + d, min(m1, spec.trim_end) - spec.trim_start + d]
+             for m0, m1 in spec.mute if m1 > spec.trim_start and m0 < spec.trim_end]
+    return RenderSpec(trim_start=0.0, trim_end=d + main, overlay=spec.overlay, credit=spec.credit, layout=spec.layout,
+                      facecam=spec.facecam, subtitles=spec.subtitles, lines=lines, blur=spec.blur, mute=mute)
+
+
 async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
+    source = "src.ts"
+    if spec.teaser and 1.0 <= spec.teaser[1] - spec.teaser[0] <= 6.0:
+        cold = await build_cold_open(clip_dir, spec)
+        if cold:
+            spec, source = cold, "cold.ts"
     vf, _ = _video_filter(s, spec, clip_dir)
     await run_ffmpeg(
-        ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", "src.ts",
+        ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", source,
          "-filter_complex", vf, "-map", "[v]", "-map", "0:a:0?", *_encoder_args(s), "-pix_fmt", "yuv420p",
          "-af", ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
                           for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=11"]),
          "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "clip.tmp.mp4"],
         clip_dir,
     )
+    (clip_dir / "cold.ts").unlink(missing_ok=True)
     os.replace(clip_dir / "clip.tmp.mp4", clip_dir / "clip.mp4")
     await best_thumb(clip_dir / "clip.mp4", clip_dir / "thumb.jpg", spec.trim_end - spec.trim_start)
     try:

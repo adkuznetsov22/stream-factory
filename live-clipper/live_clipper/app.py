@@ -312,7 +312,7 @@ class App:
             credit=f"twitch.tv/{clip['login']}", layout=layout,
             facecam=e.get("facecam") or prof.get("facecam"),
             subtitles=e.get("subtitles", self.s.subtitles), lines=clip["subs"] or [],
-            blur=e.get("blur") or [], mute=e.get("mute") or [],
+            blur=e.get("blur") or [], mute=e.get("mute") or [], teaser=e.get("teaser") if self.s.cold_open else None,
         )
 
     async def process(self, clip_id: int, m: Moment, detected_at: float):
@@ -337,6 +337,9 @@ class App:
         meta = await make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat)
         edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": meta["overlay"],
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
+        peak = m.peak - src_wall
+        if self.s.cold_open and peak - trim[0] >= 8 and trim[1] - peak >= 3:
+            edit["teaser"] = [round(peak - 1.0, 2), round(peak + 2.0, 2)]
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]
         titles = [r["title"] for r in self.store.rows("SELECT title FROM viewer_clips WHERE clip_id = ?", clip_id)]

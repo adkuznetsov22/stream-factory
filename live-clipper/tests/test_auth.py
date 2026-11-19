@@ -290,3 +290,29 @@ def test_auto_skip_setting():
 
 
 test_auto_skip_setting()
+
+
+def test_cold_open():
+    import asyncio
+    import subprocess
+    import live_clipper.render as R
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=20:r=25", "-f", "lavfi", "-i", "sine=d=20",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(d / "src.ts")], check=True)
+        lines = [{"start": 4.0, "end": 5.0, "text": "ПИК", "words": [[4.0, 4.8, "ПИК"]]},
+                 {"start": 12.0, "end": 13.0, "text": "ЛАЛА", "words": [[12.0, 12.8, "ЛАЛА"]]}]
+        spec = R.RenderSpec(trim_start=2.0, trim_end=14.0, overlay="хук", credit="x", lines=lines, mute=[[12.0, 12.5]], teaser=[3.5, 6.5])
+        cold = asyncio.run(R.build_cold_open(d, spec))
+        assert cold and abs(cold.trim_end - 15.0) < 1e-6, cold
+        starts = sorted(round(ln["start"], 2) for ln in cold.lines)
+        assert starts == [0.5, 5.0, 13.0], starts
+        out = [[round(a, 2), round(b, 2)] for a, b in cold.mute]
+        assert out == [[13.0, 13.5]], out
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(d / "cold.ts")],
+                                   capture_output=True, text=True).stdout)
+        assert abs(dur - 15.0) < 0.6, dur
+        print("ok: cold open timeline", starts)
+
+
+test_cold_open()
