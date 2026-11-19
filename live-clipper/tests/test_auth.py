@@ -240,7 +240,7 @@ def test_filters_batch_stats():
         mk = lambda login_, title, judge, safety, score=5.0: (lambda cid: (a.store.update(
             cid, status="ready", path=str(d / "clip.mp4"), title=title, judge=judge, safety=safety, created_at=time.time()), cid)[1])(
             a.store.add(login_, 0, 1, score))
-        clean = mk("buster", "Смешной момент", {"virality": 70}, {"categories": {}, "profanity": 0})
+        clean = mk("buster", "Смешной момент", {"virality": 70}, {"categories": {"music": {"level": 1}}, "profanity": 0})
         flagged = mk("buster", "Казино реклама", {"virality": 80}, {"categories": {"gambling": {"level": 2}}})
         unjudged = mk("recrent", "Без судьи", None, {})
         banners = mk("recrent", "С баннером", {"virality": 90, "banners": [[0, 0, .1, .1]]}, {"categories": {}})

@@ -95,11 +95,11 @@ def clip_virality(r: dict) -> float:
 
 
 def is_clean(r: dict) -> bool:
-    """Judged and without any safety flag, profanity or ad banners: safe to post without a second look."""
+    """Judged by the AI, no clear risk (level 2+), no profanity and no ad banners: nothing obvious to fix before posting."""
     j, sf = r.get("judge") or {}, r.get("safety") or {}
     if j.get("virality") is None or j.get("banners"):
         return False
-    return not sf.get("profanity") and not any(v.get("level", 0) >= 1 for v in (sf.get("categories") or {}).values())
+    return not sf.get("profanity") and not any(v.get("level", 0) >= 2 for v in (sf.get("categories") or {}).values())
 
 
 def create_api(app: "App") -> FastAPI:

@@ -193,7 +193,7 @@ export default function Clips() {
         {v && list.data?.counts[v] ? <span className="ml-1.5 text-muted">{list.data.counts[v]}</span> : null}</button>)}</div>
       <div className="relative"><Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted" />
         <Input className="h-8 w-48 pl-7 text-xs" placeholder="поиск по заголовку, речи" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-      <button onClick={() => setClean(!clean)} title="Оценены судьёй, без пометок 18+, рекламы, мата"
+      <button onClick={() => setClean(!clean)} title="Оценены ИИ-судьёй, без явных рисков (18+, реклама, мат, политика и т.п.)"
         className={cx("h-8 rounded-lg border px-3 text-xs font-medium", clean ? "border-ok/40 bg-ok/10 text-ok" : "border-line text-muted hover:text-fg")}>только чистые</button>
       <span className="flex-1" />
       {view === "review" && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={async () => {
@@ -219,7 +219,7 @@ export default function Clips() {
               try { const r = await api<any>("/api/clips/batch", { body: { action: "reject", ids: [...sel] } }); toast(`Отклонено: ${r.done}`); setSel(new Set()); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>Отклонить</Button></>}
         </div>}
         {list.loading && !list.data ? <div className="grid place-items-center py-16 text-sm text-muted">Загружаю клипы…</div>
-          : items.length === 0 ? <Empty icon={<Check className="size-8" />} title={view === "review" ? "Всё разобрано" : "Клипов нет"}>{view === "review" ? "Новые клипы появятся здесь сразу после нарезки." : ""}</Empty>
+          : items.length === 0 ? <Empty icon={<Check className="size-8" />} title={clean || qd || login || minScore ? "Ничего не найдено" : view === "review" ? "Всё разобрано" : "Клипов нет"}>{clean || qd || login || minScore ? "Нет клипов по этим фильтрам. Снимите фильтр или поменяйте условие." : view === "review" ? "Новые клипы появятся здесь сразу после нарезки." : ""}</Empty>
           : items.map((c) => <Row key={c.id} c={c} active={c.id === current} onClick={() => nav(`/clips/${c.id}`)} checked={sel.has(c.id)}
             onToggle={() => setSel((p) => { const n = new Set(p); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />)}
         {items.length > 0 && <div className="p-3 text-center text-[11px] text-muted">J / K — следующий / предыдущий · P — опубликовать · R — отклонить</div>}
