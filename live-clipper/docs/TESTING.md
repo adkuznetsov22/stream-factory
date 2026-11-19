@@ -22,15 +22,23 @@
 Подключаем **только свои аккаунты** и только их официальными токенами. Логин и пароль аккаунта в панель не вводятся.
 
 ### YouTube: как получить ключи (один раз на канал)
-1. Откройте `console.cloud.google.com` → создайте проект → «APIs & Services» → «Library» → включите **YouTube Data API v3**.
-2. «OAuth consent screen» (или «Google Auth Platform»): тип External, добавьте свой Google-аккаунт в **Test users**, затем нажмите «Publish app» (статус **In production**). Иначе refresh token перестанет работать через 7 дней. Предупреждение «приложение не проверено» при входе нормально: «Дополнительно» → «Перейти».
-3. «Credentials» → «Create credentials» → **OAuth client ID** → тип приложения **Desktop app** («Приложение для ПК»). Сохраните **Client ID** и **Client secret**.
-4. Скачайте скрипт `scripts/youtube_token.py` (лежит в репозитории, ему нужен только Python 3) и запустите:
+Проверено вживую в интерфейсе Google Cloud (ноябрь 2026). Весь путь занимает около 10 минут.
+
+1. `console.cloud.google.com/projectcreate` → назовите проект (например, Live Clipper) → **Create**.
+2. Включите API: `console.cloud.google.com/apis/library/youtube.googleapis.com` (в нужном проекте) → **Enable**.
+3. **Google Auth Platform** (раздел «OAuth consent screen»): **Get started** → название приложения, почта поддержки → аудитория **External** → контактная почта → поставьте галочку согласия с Google API Services User Data Policy → **Create**.
+4. **Audience → Test users → Add users**: добавьте почту Google-аккаунта, которым управляете каналом (иначе Google не даст войти).
+5. **Clients → Create client** → тип **Desktop app** → **Create**. В окне «OAuth client created» нажмите **Download JSON**: **секрет показывается один раз**, потом его не посмотреть.
+6. Запустите скрипт `youtube_token.py` (нужен только Python 3):
    ```
    python3 youtube_token.py CLIENT_ID CLIENT_SECRET
    ```
-   Откроется браузер: войдите в аккаунт **того канала, куда будем публиковать**, разрешите доступ. В терминале появится **REFRESH TOKEN**.
-5. В панели «Площадки» → «+ YouTube» вставьте Client ID, Client secret, Refresh token → «Проверить права».
+   (Client ID и secret возьмите из скачанного JSON.) Откроется браузер: выберите аккаунт канала → предупреждение «Эксперты Google не проверяли это приложение» нормально, нажмите **Продолжить** → поставьте **обе галочки** («Управление видеороликами на YouTube» и «Управление аккаунтом YouTube») → **Продолжить**. В терминале появится **REFRESH TOKEN**.
+7. В панели «Площадки» → «+ YouTube» вставьте Client ID, Client secret, Refresh token, режим «на одобрении» → **Проверить права**. Должно появиться «канал «Название вашего канала»».
+
+**Срок жизни токена.** Пока приложение в режиме **Testing**, refresh token работает **7 дней**, потом нужно получить новый (шаг 6). Чтобы токен жил постоянно, приложение нужно опубликовать (Audience → **Publish app**). Кнопка активна только после заполнения на странице **Branding** полей «Application home page», «Privacy policy», «Terms of service» и «Authorized domains» (нужен свой сайт со страницей политики конфиденциальности). Пока сайта нет, работайте в режиме Testing и обновляйте токен раз в неделю.
+
+Секреты (client secret, refresh token) никому не показывайте и не отправляйте в мессенджеры. Если токен утёк, отзовите доступ на `myaccount.google.com/permissions`.
 
 Для каждого канала нужен свой refresh token (Client ID и secret можно использовать общие).
 
