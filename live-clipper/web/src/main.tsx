@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState, createContext, useContext } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, NavLink, Route, Routes } from "react-router-dom";
-import { Activity, Brain as BrainIcon, Clapperboard, Gauge, HeartPulse, KeyRound, Layers, LogOut, UserCog, Pause, Play, Radio, Send, Settings2, Share2, Users } from "lucide-react";
+import { Activity, BarChart3, Brain as BrainIcon, Clapperboard, Gauge, HeartPulse, KeyRound, Layers, LogOut, UserCog, Pause, Play, Radio, Send, Settings2, Share2, Users } from "lucide-react";
 import "./index.css";
 import { api, getProject, useApi, onUnauthorized, scopeStatus, setProject, useStatus, type Status } from "./api";
 import { Button, Card, Dot, Input, Select, ToastProvider, cx, useAction } from "./ui";
@@ -16,6 +16,7 @@ import Health from "./pages/Health";
 import Brain from "./pages/Brain";
 import Projects from "./pages/Projects";
 import Team from "./pages/Team";
+import Stats from "./pages/Stats";
 
 const StatusCtx = createContext<Status | null>(null);
 export const useLive = () => useContext(StatusCtx);
@@ -27,6 +28,7 @@ const NAV: { to: string; label: string; icon: any; owner?: boolean; badge?: (s: 
   { to: "/brain", label: "Мозг", icon: BrainIcon, owner: true },
   { to: "/clips", label: "Клипы", icon: Clapperboard, badge: (s: Status) => s.pending_review },
   { to: "/publications", label: "Публикации", icon: Send },
+  { to: "/stats", label: "Статистика", icon: BarChart3 },
   { to: "/targets", label: "Площадки", icon: Share2, owner: true, badge: (s: Status) => s.targets.filter((t) => t.enabled && t.check_ok === 0).length || 0 },
   { to: "/streamers", label: "Стримеры", icon: Users },
   { to: "/projects", label: "Проекты", icon: Layers, owner: true },
@@ -97,6 +99,7 @@ function Shell() {
             <Route path="/streamers" element={<Streamers />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/team" element={<Team />} />
+            <Route path="/stats" element={<Stats />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/health" element={<Health />} />
             <Route path="/brain" element={<Brain />} />

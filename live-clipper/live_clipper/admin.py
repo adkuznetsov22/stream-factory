@@ -89,6 +89,19 @@ def status(app: "App") -> dict:
             "alerts": bool(s.alerts_chat_id), "auto_discover": s.auto_discover, "whitelist": s.whitelist}
 
 
+def clip_virality(r: dict) -> float:
+    j = r.get("judge") or {}
+    return float(j["virality"]) if j.get("virality") is not None else min(100.0, 25 + (r.get("score") or 0) * 5)
+
+
+def is_clean(r: dict) -> bool:
+    """Judged and without any safety flag, profanity or ad banners: safe to post without a second look."""
+    j, sf = r.get("judge") or {}, r.get("safety") or {}
+    if j.get("virality") is None or j.get("banners"):
+        return False
+    return not sf.get("profanity") and not any(v.get("level", 0) >= 1 for v in (sf.get("categories") or {}).values())
+
+
 def create_api(app: "App") -> FastAPI:
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.store
@@ -247,7 +260,7 @@ def create_api(app: "App") -> FastAPI:
 
     @api.get("/api/clips")
     async def clips(view: str = "", login: str = "", limit: int = 40, before: int = 0, min_score: float = 0,
-                    sort: str = "new", project: int = 0):
+                    sort: str = "new", project: int = 0, q: str = "", clean: int = 0):
         where, args = ["score >= ?"], [min_score]
         cargs: list = []
         if project:
@@ -269,7 +282,16 @@ def create_api(app: "App") -> FastAPI:
             where.append("id < ?")
             args.append(before)
         order = "score DESC, id DESC" if sort == "score" else "id DESC"
-        rows = store.rows(f"SELECT * FROM clips WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?", *args, min(limit, 200))
+        fetch = 1500 if (clean or q.strip() or sort == "virality") else min(limit, 200)
+        rows = store.rows(f"SELECT * FROM clips WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?", *args, fetch)
+        if q.strip():
+            needle = q.strip().casefold()
+            rows = [r for r in rows if needle in f"{r.get('title') or ''} {r['login']} {r.get('transcript') or ''}".casefold()]
+        if clean:
+            rows = [r for r in rows if is_clean(r)]
+        if sort == "virality":
+            rows.sort(key=lambda r: -clip_virality(r))
+        rows = rows[:min(limit, 200)]
         counts = {k: store.row(f"SELECT COUNT(*) AS n FROM clips WHERE {v} AND created_at > ?"
                                + (" AND project_id = ?" if project else ""), time.time() - 86400, *cargs)["n"]
                   for k, v in views.items()}
@@ -344,6 +366,30 @@ def create_api(app: "App") -> FastAPI:
         if c["status"] == "rejected":
             store.update(clip_id, status="ready")
         return await clip(clip_id)
+
+    @api.post("/api/clips/batch")
+    async def batch_clips(body: dict = Body()):
+        """Decisions for hand-picked clips: reject, or publish to the chosen targets."""
+        action, ids = body.get("action"), [int(i) for i in body.get("ids") or []][:200]
+        if action not in ("reject", "publish") or not ids:
+            raise HTTPException(400, "action: reject | publish, ids обязательны")
+        done = skipped = 0
+        for cid in ids:
+            c = store.clip(cid)
+            if not c:
+                skipped += 1
+                continue
+            if action == "reject":
+                store.update(cid, status="rejected")
+                store.execute("DELETE FROM publications WHERE clip_id = ? AND status = 'queued'", cid)
+            else:
+                if not c["path"]:
+                    skipped += 1
+                    continue
+                for tid in body.get("target_ids") or []:
+                    store.add_publication(cid, int(tid))
+            done += 1
+        return {"done": done, "skipped": skipped}
 
     @api.post("/api/clips/bulk")
     async def bulk_clips(body: dict = Body()):
@@ -456,6 +502,35 @@ def create_api(app: "App") -> FastAPI:
         except Exception as e:
             raise HTTPException(400, str(e)[:300])
         return {"ok": True}
+
+    @api.get("/api/stats")
+    async def stats(days: int = 7, project: int = 0):
+        since = time.time() - max(1, min(days, 90)) * 86400
+        pw, pa = (" AND project_id = ?", [project]) if project else ("", [])
+        by_streamer = store.rows(
+            "SELECT login, COUNT(*) AS clips, COALESCE(SUM(status = 'published'), 0) AS published, "
+            "COALESCE(SUM(status = 'rejected'), 0) AS rejected, COALESCE(SUM(status = 'expired'), 0) AS expired, "
+            "COALESCE(SUM(status = 'error'), 0) AS errors, ROUND(AVG(score), 1) AS avg_score "
+            f"FROM clips WHERE created_at > ?{pw} GROUP BY login ORDER BY clips DESC", since, *pa)
+        views = {r["login"]: r["views"] for r in store.rows(
+            "SELECT c.login, COALESCE(SUM(p.views), 0) AS views FROM publications p JOIN clips c ON c.id = p.clip_id "
+            f"WHERE p.status = 'done' AND p.done_at > ?{pw.replace('project_id', 'c.project_id')} GROUP BY c.login", since, *pa)}
+        for r in by_streamer:
+            r["views"] = views.get(r["login"], 0)
+        by_target = store.rows(
+            "SELECT t.id, t.name, t.kind, COUNT(*) AS posts, COALESCE(SUM(p.views), 0) AS views, "
+            "COALESCE(SUM(p.status = 'error'), 0) AS errors FROM publications p JOIN targets t ON t.id = p.target_id "
+            "JOIN clips c ON c.id = p.clip_id WHERE p.created_at > ?" + pw.replace("project_id", "c.project_id") +
+            " GROUP BY t.id ORDER BY posts DESC", since, *pa)
+        top = store.rows(
+            "SELECT p.id, p.url, p.views, c.id AS clip_id, c.login, c.title, t.kind FROM publications p "
+            "JOIN clips c ON c.id = p.clip_id JOIN targets t ON t.id = p.target_id WHERE p.status = 'done' AND p.done_at > ?"
+            + pw.replace("project_id", "c.project_id") + " AND p.views IS NOT NULL ORDER BY p.views DESC LIMIT 10", since, *pa)
+        totals = store.row(
+            "SELECT COUNT(*) AS clips, COALESCE(SUM(status = 'published'), 0) AS published, "
+            "COALESCE(SUM(status = 'rejected'), 0) AS rejected, COALESCE(SUM(status = 'expired'), 0) AS expired "
+            f"FROM clips WHERE created_at > ?{pw}", since, *pa)
+        return {"days": days, "totals": totals, "by_streamer": by_streamer, "by_target": by_target, "top": top}
 
     # ---- projects ----
     def project_out(p: dict) -> dict:

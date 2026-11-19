@@ -229,3 +229,38 @@ def test_bulk_reject():
 
 
 test_bulk_reject()
+
+
+def test_filters_batch_stats():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"x")
+        mk = lambda login_, title, judge, safety, score=5.0: (lambda cid: (a.store.update(
+            cid, status="ready", path=str(d / "clip.mp4"), title=title, judge=judge, safety=safety, created_at=time.time()), cid)[1])(
+            a.store.add(login_, 0, 1, score))
+        clean = mk("buster", "Смешной момент", {"virality": 70}, {"categories": {}, "profanity": 0})
+        flagged = mk("buster", "Казино реклама", {"virality": 80}, {"categories": {"gambling": {"level": 2}}})
+        unjudged = mk("recrent", "Без судьи", None, {})
+        banners = mk("recrent", "С баннером", {"virality": 90, "banners": [[0, 0, .1, .1]]}, {"categories": {}})
+        ids = lambda r: [i["id"] for i in r.json()["items"]]
+        assert set(ids(c.get("/api/clips?view=review"))) == {clean, flagged, unjudged, banners}
+        assert ids(c.get("/api/clips?view=review&clean=1")) == [clean]
+        assert ids(c.get("/api/clips?view=review&q=казино")) == [flagged]
+        assert ids(c.get("/api/clips?view=review&q=recrent")) == [banners, unjudged]
+        assert ids(c.get("/api/clips?view=review&sort=virality"))[:2] == [banners, flagged]
+        t = a.store.add_target(kind="telegram", name="t", config={"chat_id": "c"})
+        r = c.post("/api/clips/batch", json={"action": "publish", "ids": [clean, 9999], "target_ids": [t]}).json()
+        assert r == {"done": 1, "skipped": 1}, r
+        assert a.store.publications([clean])[0]["target_id"] == t
+        r = c.post("/api/clips/batch", json={"action": "reject", "ids": [flagged, unjudged]}).json()
+        assert r["done"] == 2 and a.store.clip(flagged)["status"] == "rejected"
+        assert c.post("/api/clips/batch", json={"action": "reject", "ids": []}).status_code == 400
+        s = c.get("/api/stats?days=7").json()
+        assert s["totals"]["clips"] == 4 and s["totals"]["rejected"] == 2, s["totals"]
+        assert {r["login"] for r in s["by_streamer"]} == {"buster", "recrent"}
+        print("ok: filters, batch, stats")
+
+
+test_filters_batch_stats()

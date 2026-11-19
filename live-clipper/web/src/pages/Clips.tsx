@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Check, Clapperboard, Copy, Download, RefreshCw, RotateCcw, Scissors, Send, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Clapperboard, Copy, Download, RefreshCw, RotateCcw, Scissors, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { KIND_LABEL, ago, api, getProject, useApi, type Clip, type Kind } from "../api";
 import { useLive } from "../main";
-import { Badge, Button, Card, CardHeader, Empty, Field, Input, Segmented, Select, Textarea, Toggle, cx, useAction, useToast, type Tone } from "../ui";
+import { Badge, Button, Card, CardHeader, Empty, Field, Input, Modal, Segmented, Select, Textarea, Toggle, cx, useAction, useToast, type Tone } from "../ui";
 
 const STATUS: Record<string, [string, Tone]> = { detected: ["в очереди", "muted"], rendering: ["собирается", "warn"], ready: ["готов", "info"],
   published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], expired: ["просрочен", "muted"], error: ["ошибка", "err"] };
@@ -16,9 +16,10 @@ function Thumb({ c }: { c: Clip }) {
     : <div className="grid h-20 w-[45px] shrink-0 place-items-center rounded bg-panel2"><Clapperboard className="size-4 text-muted" /></div>;
 }
 
-function Row({ c, active, onClick }: { c: Clip; active: boolean; onClick: () => void }) {
+function Row({ c, active, onClick, checked, onToggle }: { c: Clip; active: boolean; onClick: () => void; checked: boolean; onToggle: () => void }) {
   const st = STATUS[c.status] ?? [c.status, "muted"];
-  return <button onClick={onClick} className={cx("flex w-full gap-3 border-b border-line px-3 py-2.5 text-left hover:bg-panel2", active && "bg-panel2 ring-1 ring-inset ring-accent/40")}>
+  return <div role="button" tabIndex={0} onClick={onClick} className={cx("flex w-full cursor-pointer gap-3 border-b border-line px-3 py-2.5 text-left hover:bg-panel2", active && "bg-panel2 ring-1 ring-inset ring-accent/40")}>
+    <input type="checkbox" checked={checked} title="Выбрать" className="mt-1 size-4 shrink-0 accent-[#ff3d8b]" onClick={(e) => e.stopPropagation()} onChange={onToggle} />
     <Thumb c={c} />
     <div className="min-w-0 flex-1">
       <div className="flex items-center gap-1.5"><span className="font-medium">{c.streamer.name}</span><Badge tone={st[1]}>{st[0]}</Badge>
@@ -27,7 +28,7 @@ function Row({ c, active, onClick }: { c: Clip; active: boolean; onClick: () => 
       <div className="mt-1 flex gap-2 text-[11px] text-muted"><span className="font-semibold text-fg">★ {c.score.toFixed(1)}</span><span>#{c.id}</span><span>{ago(c.created_at)}</span>
         {c.publications.filter((p) => p.status === "done").length > 0 && <span className="text-ok">{c.publications.filter((p) => p.status === "done").length} пост.</span>}</div>
     </div>
-  </button>;
+  </div>;
 }
 
 function Trim({ c, value, onChange }: { c: Clip; value: [number, number]; onChange: (v: [number, number]) => void }) {
@@ -168,7 +169,11 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
 export default function Clips() {
   const { id } = useParams(); const nav = useNavigate(); const live = useLive(); const toast = useToast();
   const [view, setView] = useState<string>("review"); const [login, setLogin] = useState(""); const [sort, setSort] = useState("new"); const [minScore, setMinScore] = useState(0);
-  const q = `/api/clips?view=${view}&login=${login}&sort=${sort}&min_score=${minScore}&limit=80`;
+  const [search, setSearch] = useState(""); const [qd, setQd] = useState(""); const [clean, setClean] = useState(false);
+  const [sel, setSel] = useState<Set<number>>(new Set()); const [pubOpen, setPubOpen] = useState(false); const [pickT, setPickT] = useState<number[]>([]);
+  useEffect(() => { const t = setTimeout(() => setQd(search), 350); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { setSel(new Set()); }, [view, login, qd, clean, sort, minScore]);
+  const q = `/api/clips?view=${view}&login=${login}&sort=${sort}&min_score=${minScore}&limit=80&q=${encodeURIComponent(qd)}&clean=${clean ? 1 : 0}`;
   const list = useApi<{ items: Clip[]; counts: Record<string, number> }>(q);
   const targets = useApi<{ targets: any[] }>("/api/targets");
   const tick = live?.rendering.join(",") + "|" + live?.day.clips;
@@ -186,6 +191,10 @@ export default function Clips() {
       <div className="flex flex-wrap gap-1">{VIEWS.map(([v, label]) => <button key={v} onClick={() => { setView(v); nav("/clips"); }}
         className={cx("rounded-lg px-3 py-1.5 text-xs font-medium", view === v ? "bg-panel2 text-fg" : "text-muted hover:text-fg")}>{label}
         {v && list.data?.counts[v] ? <span className="ml-1.5 text-muted">{list.data.counts[v]}</span> : null}</button>)}</div>
+      <div className="relative"><Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted" />
+        <Input className="h-8 w-48 pl-7 text-xs" placeholder="поиск по заголовку, речи" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <button onClick={() => setClean(!clean)} title="Оценены судьёй, без пометок 18+, рекламы, мата"
+        className={cx("h-8 rounded-lg border px-3 text-xs font-medium", clean ? "border-ok/40 bg-ok/10 text-ok" : "border-line text-muted hover:text-fg")}>только чистые</button>
       <span className="flex-1" />
       {view === "review" && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={async () => {
         const v = prompt("Отклонить все клипы в очереди слабее этой виральности (0–100, обычно 40–50):", "45"); if (!v) return;
@@ -198,17 +207,37 @@ export default function Clips() {
           const r = await api<any>("/api/clips/bulk", { body }); toast(`Отклонено: ${r.count}`); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>Отклонить слабые…</Button>}
       <Select className="h-8 w-40 text-xs" value={login} onChange={(e) => setLogin(e.target.value)}><option value="">все стримеры</option>{logins.map((l) => <option key={l}>{l}</option>)}</Select>
       <Select className="h-8 w-36 text-xs" value={minScore} onChange={(e) => setMinScore(+e.target.value)}>{[0, 6, 8, 10, 15].map((v) => <option key={v} value={v}>{v ? `балл от ${v}` : "любой балл"}</option>)}</Select>
-      <Select className="h-8 w-44 text-xs" value={sort} onChange={(e) => setSort(e.target.value)}><option value="new">сначала новые</option><option value="score">сначала сильные</option></Select>
+      <Select className="h-8 w-44 text-xs" value={sort} onChange={(e) => setSort(e.target.value)}><option value="new">сначала новые</option><option value="score">сначала сильные</option><option value="virality">по оценке судьи</option></Select>
     </div>
     <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[360px_1fr]">
       <Card className="min-h-0 overflow-y-auto">
+        {items.length > 0 && <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
+          <button className="text-muted hover:text-fg" onClick={() => setSel(sel.size === items.length ? new Set() : new Set(items.map((c) => c.id)))}>{sel.size === items.length ? "снять выбор" : "выбрать все"}</button>
+          {sel.size > 0 && <><span className="text-muted">выбрано {sel.size}</span><span className="flex-1" />
+            <Button size="sm" variant="primary" icon={<Send className="size-3.5" />} onClick={() => { setPickT((targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1).map((t: any) => t.id)); setPubOpen(true); }}>Опубликовать</Button>
+            <Button size="sm" variant="danger" icon={<X className="size-3.5" />} onClick={async () => { if (!confirm(`Отклонить выбранные клипы (${sel.size})?`)) return;
+              try { const r = await api<any>("/api/clips/batch", { body: { action: "reject", ids: [...sel] } }); toast(`Отклонено: ${r.done}`); setSel(new Set()); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>Отклонить</Button></>}
+        </div>}
         {list.loading && !list.data ? <div className="grid place-items-center py-16 text-sm text-muted">Загружаю клипы…</div>
           : items.length === 0 ? <Empty icon={<Check className="size-8" />} title={view === "review" ? "Всё разобрано" : "Клипов нет"}>{view === "review" ? "Новые клипы появятся здесь сразу после нарезки." : ""}</Empty>
-          : items.map((c) => <Row key={c.id} c={c} active={c.id === current} onClick={() => nav(`/clips/${c.id}`)} />)}
+          : items.map((c) => <Row key={c.id} c={c} active={c.id === current} onClick={() => nav(`/clips/${c.id}`)} checked={sel.has(c.id)}
+            onToggle={() => setSel((p) => { const n = new Set(p); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />)}
         {items.length > 0 && <div className="p-3 text-center text-[11px] text-muted">J / K — следующий / предыдущий · P — опубликовать · R — отклонить</div>}
       </Card>
       <div className="min-h-0 overflow-y-auto">{current ? <Detail key={current} id={current} targets={targets.data?.targets ?? []} onChanged={list.reload} />
         : <Card><CardHeader title="Выберите клип" /><div className="p-4 text-sm text-muted"><Copy className="inline size-4" /> Клип откроется здесь.</div></Card>}</div>
     </div>
+    <Modal open={pubOpen} onClose={() => setPubOpen(false)} title={`Опубликовать выбранные (${sel.size})`}>
+      <div className="space-y-2 text-sm">
+        {(targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1).length === 0
+          ? <div className="rounded-lg bg-warn/10 p-3 text-warn">Нет включённых площадок с проверенными правами. Подключите и включите площадку в разделе «Площадки».</div>
+          : <>{(targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1).map((t: any) => <label key={t.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
+            <input type="checkbox" className="accent-[#ff3d8b]" checked={pickT.includes(t.id)} onChange={() => setPickT(pickT.includes(t.id) ? pickT.filter((x) => x !== t.id) : [...pickT, t.id])} />
+            <span className="flex-1">{t.name}</span><Badge>{KIND_LABEL[t.kind as Kind]}</Badge></label>)}
+            <p className="text-xs text-muted">Каждый клип уйдёт на выбранные площадки; публикации разводятся по времени и лимитам площадки.</p>
+            <Button variant="primary" className="w-full" disabled={!pickT.length} onClick={async () => { try { const r = await api<any>("/api/clips/batch", { body: { action: "publish", ids: [...sel], target_ids: pickT } });
+              toast(`В очередь публикации: ${r.done}`); setPubOpen(false); setSel(new Set()); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>В очередь публикации</Button></>}
+      </div>
+    </Modal>
   </div>;
 }

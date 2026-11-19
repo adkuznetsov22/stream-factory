@@ -1,0 +1,45 @@
+import { useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { KIND_LABEL, num, useApi, type Kind } from "../api";
+import { Badge, Card, CardHeader, PageHeader, Segmented, Stat } from "../ui";
+
+type S = {
+  totals: { clips: number; published: number; rejected: number; expired: number };
+  by_streamer: { login: string; clips: number; published: number; rejected: number; expired: number; errors: number; avg_score: number | null; views: number }[];
+  by_target: { id: number; name: string; kind: Kind; posts: number; views: number; errors: number }[];
+  top: { id: number; url: string; views: number; clip_id: number; login: string; title: string; kind: Kind }[];
+};
+
+export default function Stats() {
+  const [days, setDays] = useState("7");
+  const { data } = useApi<S>(`/api/stats?days=${days}`);
+  const t = data?.totals;
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+  return <>
+    <PageHeader title="Статистика" hint="Сколько клипов собрано, сколько из них дошло до публикации и какие просмотры набрали. Просмотры подтягиваются из VK и YouTube раз в 15 минут."
+      right={<Segmented value={days} onChange={setDays} options={[{ value: "1", label: "сутки" }, { value: "7", label: "7 дней" }, { value: "30", label: "30 дней" }]} />} />
+    <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Stat label="Клипов собрано" value={num(t?.clips ?? 0)} />
+      <Stat label="Опубликовано" value={num(t?.published ?? 0)} sub={`${pct(t?.published ?? 0, t?.clips ?? 0)} от собранных`} tone="ok" />
+      <Stat label="Отклонено вручную" value={num(t?.rejected ?? 0)} />
+      <Stat label="Просрочено без решения" value={num(t?.expired ?? 0)} tone={t && t.clips && t.expired / t.clips > 0.5 ? "warn" : undefined} sub={t && t.clips && t.expired / t.clips > 0.5 ? "очередь не успевают разбирать" : undefined} />
+    </div>
+    <div className="grid gap-5 lg:grid-cols-2">
+      <Card><CardHeader title="По стримерам" hint="Чьи клипы чаще доходят до публикации и набирают просмотры." />
+        <div className="overflow-x-auto"><table className="w-full text-sm">
+          <thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Стример</th><th>Клипов</th><th>Опубл.</th><th>Отклон.</th><th>Просроч.</th><th>Ср. балл</th><th className="pr-4 text-right">Просмотры</th></tr></thead>
+          <tbody>{data?.by_streamer.map((r) => <tr key={r.login} className="border-t border-line"><td className="px-4 py-2 font-medium">{r.login}</td><td>{r.clips}</td><td className="text-ok">{r.published}</td><td>{r.rejected}</td><td className="text-muted">{r.expired}</td><td>{r.avg_score ?? "—"}</td><td className="pr-4 text-right tabular-nums">{num(r.views)}</td></tr>)}</tbody>
+        </table>{data && !data.by_streamer.length && <div className="p-6 text-center text-sm text-muted">За этот период клипов нет.</div>}</div></Card>
+      <Card><CardHeader title="По площадкам" hint="Сколько постов ушло и сколько просмотров они дали." />
+        <div className="divide-y divide-line">{data?.by_target.map((r) => <div key={r.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+          <span className="flex-1 font-medium">{r.name}</span><Badge>{KIND_LABEL[r.kind]}</Badge><span className="w-24 text-right">{r.posts} постов</span>
+          <span className="w-28 text-right tabular-nums">{num(r.views)} просм.</span>{r.errors ? <Badge tone="err">{r.errors} ошибок</Badge> : null}</div>)}
+          {data && !data.by_target.length && <div className="p-6 text-center text-sm text-muted">Постов ещё не было: подключите площадку и опубликуйте первые клипы.</div>}</div></Card>
+    </div>
+    <Card className="mt-5"><CardHeader title="Лучшие посты" hint="Топ по просмотрам за период." />
+      <div className="divide-y divide-line">{data?.top.map((r) => <div key={r.id} className="flex items-center gap-3 px-4 py-2 text-sm">
+        <span className="w-20 tabular-nums font-semibold">{num(r.views)}</span><span className="min-w-0 flex-1 truncate">{r.title}</span><span className="text-muted">{r.login}</span><Badge>{KIND_LABEL[r.kind]}</Badge>
+        <a href={r.url} target="_blank" className="text-accent"><ExternalLink className="size-4" /></a></div>)}
+        {data && !data.top.length && <div className="p-6 text-center text-sm text-muted">Просмотры появятся через 15–30 минут после первых публикаций.</div>}</div></Card>
+  </>;
+}
