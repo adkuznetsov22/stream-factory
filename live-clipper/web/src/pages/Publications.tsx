@@ -11,7 +11,16 @@ export default function Publications() {
   const targets = useApi<{ targets: any[] }>("/api/targets");
   const list = useApi<any[]>(`/api/publications?target_id=${target}&status_=${status}`);
   const { busy, run } = useAction();
+  const STATE: Record<string, [string, Tone]> = { ready: ["готова к посту", "ok"], publishing: ["идёт загрузка", "info"], manual: ["ждёт ручной отправки", "muted"], waiting: ["ждёт подходящий клип", "warn"],
+    interval: ["пауза между постами", "warn"], limit: ["дневной лимит", "warn"], quiet: ["тихие часы", "muted"], paused: ["вся публикация на паузе", "warn"], off: ["выключена", "muted"] };
+  const when = (at: number | null) => at ? new Date(at * 1000).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : null;
   return <>
+    {(targets.data?.targets.length ?? 0) > 0 && <Card className="mb-5"><div className="border-b border-line px-4 py-2.5 text-sm font-semibold">Ближайшие публикации</div>
+      <div className="divide-y divide-line">{targets.data!.targets.map((t: any) => { const st = STATE[t.plan.state] ?? [t.plan.state, "muted" as Tone];
+        return <div key={t.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-sm"><span className="min-w-40 font-medium">{t.name}</span><Badge tone={st[1]}>{st[0]}</Badge>
+          <span className="flex-1 text-muted">{t.plan.reason}{t.plan.queued ? ` · в очереди ${t.plan.queued}` : ""}</span>
+          {t.plan.at && t.plan.at > Date.now() / 1000 + 30 ? <span className="tabular-nums">следующий пост в {when(t.plan.at)}</span> : null}
+          <span className="text-muted">сегодня {t.plan.today} из {t.daily_limit}</span></div>; })}</div></Card>}
     <PageHeader title="Публикации" hint="Каждый пост на каждой площадке: статус, ссылка, просмотры. Просмотры обновляются раз в 15 минут для VK и YouTube; Telegram Bot API просмотры не отдаёт."
       right={<div className="flex gap-2">
         <Select className="w-44" value={target} onChange={(e) => setTarget(+e.target.value)}><option value={0}>все площадки</option>{targets.data?.targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>

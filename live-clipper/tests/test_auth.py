@@ -281,3 +281,12 @@ def test_preview_small():
 
 
 test_preview_small()
+
+
+def test_auto_skip_setting():
+    from live_clipper.config import EDITABLE
+    assert "auto_skip_virality" in EDITABLE and "review_ttl_min" in EDITABLE
+    print("ok: settings exposed")
+
+
+test_auto_skip_setting()

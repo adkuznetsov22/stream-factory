@@ -61,6 +61,7 @@ export default function SettingsPage() {
         <div className="grid gap-4 p-4 sm:grid-cols-2">
           <Field label="Клип без решения просрочивается через, мин" hint="После этого уходит во вкладку «Просрочены».">{n("review_ttl_min")}</Field>
           <Field label="Не собирать момент, если рендер ждал дольше, с" hint="Когда сервер не успевает, устаревшие моменты пропускаются.">{n("max_render_queue_sec")}</Field>
+          <Field label="Автоотсев: не показывать клипы с оценкой судьи ниже" hint="Слабые клипы сразу уходят во «Просрочены» и не засоряют очередь. 0 — выключить. Работает только с ключом ИИ-судьи.">{n("auto_skip_virality")}</Field>
           <Field label="Максимум площадок на один клип">{n("max_targets_per_clip")}</Field>
           <Field label="Интервал между постами одного клипа, мин">{n("clip_stagger_min")}</Field>
         </div></Card>

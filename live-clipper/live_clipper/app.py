@@ -365,8 +365,12 @@ class App:
         timings = {k: round(v - m.end, 1) for k, v in t.items()}
         timings["ready"] = round(time.time() - m.end, 1)
         reasons = {**(self.store.clip(clip_id)["reasons"] or {}), "hype": hype}
-        self.store.update(clip_id, status="ready", title=meta["title"], meta=meta, transcript=transcript,
-                          path=str(video), timings=timings, reasons=reasons, updated_at=time.time())
+        status, note = "ready", None
+        virality = (verdict or {}).get("virality")
+        if virality is not None and virality < self.s.auto_skip_virality and not self.store.clip(clip_id)["manual"]:
+            status, note = "expired", f"слабый клип: оценка судьи {virality:.0f} ниже порога {self.s.auto_skip_virality:.0f}"
+        self.store.update(clip_id, status=status, title=meta["title"], meta=meta, transcript=transcript,
+                          path=str(video), timings=timings, reasons=reasons, updated_at=time.time(), error=note)
         log.info("клип #%d %s готов через %.0f с после момента", clip_id, m.login, timings["ready"])
         asyncio.create_task(self._source_preview(clip_dir))
 
