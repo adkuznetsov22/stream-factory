@@ -1,26 +1,30 @@
-import { StrictMode, useEffect, useState, createContext, useContext } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useState, createContext, useContext } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, NavLink, Route, Routes } from "react-router-dom";
 import { Activity, BarChart3, Brain as BrainIcon, Clapperboard, Gauge, HeartPulse, KeyRound, Layers, LogOut, UserCog, Pause, Play, Radio, Send, Settings2, Share2, Users } from "lucide-react";
 import "./index.css";
-import { api, getProject, useApi, onUnauthorized, scopeStatus, setProject, useStatus, type Status } from "./api";
+import { api, getProject, prefetch, useApi, onUnauthorized, scopeStatus, setProject, useStatus, type Status } from "./api";
 import { Button, Card, Dot, Input, Select, ToastProvider, cx, useAction } from "./ui";
-import Overview from "./pages/Overview";
-import Live from "./pages/Live";
-import Clips from "./pages/Clips";
-import Publications from "./pages/Publications";
-import Targets from "./pages/Targets";
-import Streamers from "./pages/Streamers";
-import SettingsPage from "./pages/Settings";
-import Health from "./pages/Health";
-import Brain from "./pages/Brain";
-import Projects from "./pages/Projects";
-import Team from "./pages/Team";
-import Stats from "./pages/Stats";
+const Overview = lazy(() => import("./pages/Overview"));
+const Live = lazy(() => import("./pages/Live"));
+const Clips = lazy(() => import("./pages/Clips"));
+const Publications = lazy(() => import("./pages/Publications"));
+const Targets = lazy(() => import("./pages/Targets"));
+const Streamers = lazy(() => import("./pages/Streamers"));
+const SettingsPage = lazy(() => import("./pages/Settings"));
+const Health = lazy(() => import("./pages/Health"));
+const Brain = lazy(() => import("./pages/Brain"));
+const Projects = lazy(() => import("./pages/Projects"));
+const Team = lazy(() => import("./pages/Team"));
+const Stats = lazy(() => import("./pages/Stats"));
 
 const StatusCtx = createContext<Status | null>(null);
 export const useLive = () => useContext(StatusCtx);
 
+const PREFETCH: Record<string, string[]> = {
+  "/clips": ["/api/clips?view=review&login=&sort=new&min_score=0&limit=80&q=&clean=0", "/api/targets"], "/stats": ["/api/stats?days=7"],
+  "/targets": ["/api/targets"], "/streamers": ["/api/streamers"], "/publications": ["/api/publications?target_id=0&status_="], "/brain": ["/api/brain"],
+};
 type Me = { id: number; login: string; name: string; role: string };
 const NAV: { to: string; label: string; icon: any; owner?: boolean; badge?: (s: Status) => number }[] = [
   { to: "/", label: "Обзор", icon: Gauge },
@@ -71,7 +75,7 @@ function Shell() {
           <Select value={current ? project : 0} onChange={(e) => { setProject(+e.target.value); location.reload(); }}>
             <option value={0}>Все проекты</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></div>}
         <nav className="flex-1 space-y-0.5 px-2">
-          {NAV.filter((n) => !n.owner || isOwner).map((n) => <NavLink key={n.to} to={n.to} end={n.to === "/"} className={({ isActive }) => cx("flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm", isActive ? "bg-panel2 text-fg" : "text-muted hover:bg-panel2/60 hover:text-fg")}>
+          {NAV.filter((n) => !n.owner || isOwner).map((n) => <NavLink key={n.to} to={n.to} end={n.to === "/"} onMouseEnter={() => PREFETCH[n.to]?.forEach((u) => prefetch(u))} className={({ isActive }) => cx("flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm", isActive ? "bg-panel2 text-fg" : "text-muted hover:bg-panel2/60 hover:text-fg")}>
             <n.icon className="size-4" /><span className="flex-1">{n.label}</span>
             {status && n.badge && n.badge(status) > 0 && <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white">{n.badge(status)}</span>}
           </NavLink>)}
@@ -89,7 +93,7 @@ function Shell() {
       <main className="min-w-0 flex-1 overflow-y-auto">
         {paused && <div className="border-b border-warn/30 bg-warn/10 px-6 py-2 text-sm text-warn">Публикация на паузе: клипы режутся, но никуда не уходят.</div>}
         <div className="mx-auto max-w-[1500px] p-6">
-          <Routes>
+          <Suspense fallback={<div className="py-20 text-center text-sm text-muted">Загружаю…</div>}><Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/live" element={<Live />} />
             <Route path="/clips" element={<Clips />} />
@@ -103,7 +107,7 @@ function Shell() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/health" element={<Health />} />
             <Route path="/brain" element={<Brain />} />
-          </Routes>
+          </Routes></Suspense>
         </div>
       </main>
     </div>

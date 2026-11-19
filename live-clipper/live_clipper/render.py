@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 import textwrap
 import threading
 import wave
@@ -16,13 +17,14 @@ from .titles import PROFANITY
 
 log = logging.getLogger(__name__)
 
+NICE = shutil.which("nice") is not None
 W, H = 1080, 1920
 LAYOUTS = ("blur", "facecam", "full")
 
 
 async def run_ffmpeg(args: list[str], cwd: Path):
     proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args,
+        *(["nice", "-n", "10"] if NICE else []), "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args,
         cwd=cwd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
     )
     _, err = await proc.communicate()
@@ -68,7 +70,8 @@ class Transcriber:
                 from faster_whisper import WhisperModel
 
                 self._model = WhisperModel(
-                    self.s.whisper_model, device=self.s.whisper_device, compute_type=self.s.whisper_compute_type
+                    self.s.whisper_model, device=self.s.whisper_device, compute_type=self.s.whisper_compute_type,
+                    cpu_threads=self.s.whisper_cpu_threads
                 )
         return self._model
 

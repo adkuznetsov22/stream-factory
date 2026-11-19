@@ -1,6 +1,7 @@
 import base64
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -49,6 +50,12 @@ COLUMNS = {
     "streamers": {"project_id": "INTEGER"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0"},
 }
+INDEXES = [
+    "CREATE INDEX IF NOT EXISTS clips_status_created ON clips (status, created_at)",
+    "CREATE INDEX IF NOT EXISTS clips_project ON clips (project_id, status, created_at)",
+    "CREATE INDEX IF NOT EXISTS clips_login ON clips (login, created_at)",
+    "CREATE INDEX IF NOT EXISTS pub_clip ON publications (clip_id)",
+]
 JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags"}
 
 
@@ -70,16 +77,30 @@ class Store:
         self.path = path
         self.fernet = Fernet(base64.urlsafe_b64encode(secret)) if secret else None
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
+        self._local = threading.local()
         self.db.executescript(SCHEMA)
         for table, cols in COLUMNS.items():
             have = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
             for col, typ in cols.items():
                 if col not in have:
                     self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        for ddl in INDEXES:
+            self.db.execute(ddl)
         self.db.commit()
         self.migrate_encryption()
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        """One connection per thread (WAL allows parallel readers), so slow API queries never block the event loop."""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=15)
+            conn.row_factory = sqlite3.Row
+            for pragma in ("journal_mode=WAL", "synchronous=NORMAL", "busy_timeout=15000", "cache_size=-32000",
+                           "temp_store=MEMORY"):
+                conn.execute(f"PRAGMA {pragma}")
+            self._local.conn = conn
+        return conn
 
     # ---- encryption of stored keys (targets.config, secret settings) ----
     def _enc(self, text: str) -> str:

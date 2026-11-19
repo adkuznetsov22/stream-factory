@@ -87,7 +87,19 @@ class Publisher:
         return ok[:limit]
 
     def plan(self, t: dict) -> dict:
-        """Why the target is (not) posting right now and when the next post can go."""
+        """Cached for a few seconds: computing it scans candidate clips and the panel asks for it constantly."""
+        key = (t["id"], t["enabled"], t["mode"], t["daily_limit"], t.get("min_score"), t.get("min_interval_min"),
+               t.get("quiet_from"), t.get("quiet_to"), self.app.s.publish_paused, t["id"] in self.busy)
+        if not hasattr(self, "_plan_cache"):
+            self._plan_cache = {}
+        hit = self._plan_cache.get(key)
+        if hit and time.time() - hit[0] < 5:
+            return hit[1]
+        out = self._plan(t)
+        self._plan_cache[key] = (time.time(), out)
+        return out
+
+    def _plan(self, t: dict) -> dict:
         now = time.time()
         queued = self.store.row("SELECT COUNT(*) AS n FROM publications WHERE target_id = ? AND status = 'queued'",
                                 t["id"])["n"]

@@ -4,6 +4,7 @@ import re
 import hashlib
 import hmac
 import json
+import os
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -226,15 +227,23 @@ def create_api(app: "App") -> FastAPI:
     async def audit(limit: int = 200, before: int = 0):
         return store.audit(limit, before)
 
+    status_cache: list = [0.0, None]
+
+    def status_cached() -> dict:
+        """One status computation serves every open panel (it was recomputed per client every 2 seconds)."""
+        if status_cache[1] is None or time.time() - status_cache[0] > 1.5:
+            status_cache[1], status_cache[0] = status(app), time.time()
+        return status_cache[1]
+
     @api.get("/api/status")
-    async def get_status():
-        return status(app)
+    def get_status():
+        return status_cached()
 
     @api.get("/api/events")
     async def events(request: Request):
         async def gen():
             while not await request.is_disconnected():
-                yield f"data: {json.dumps(status(app), ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps(await asyncio.to_thread(status_cached), ensure_ascii=False)}\n\n"
                 await asyncio.sleep(2)
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
@@ -258,15 +267,43 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(404, "клип не найден")
         return c
 
+    LIST_COLS = ("id, login, score, title, status, created_at, manual, error, duplicate_of, version, updated_at, project_id, "
+                 "path, meta, source")
+    counts_cache: dict = {}
+    brain_cache: dict = {}
+
+    def clip_counts(project: int) -> dict:
+        hit = counts_cache.get(project)
+        if hit and time.time() - hit[0] < 5:
+            return hit[1]
+        row = store.row(
+            "SELECT COALESCE(SUM(status = 'ready' AND path IS NOT NULL AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id)), 0) AS review, "
+            "COALESCE(SUM(status = 'published'), 0) AS published, COALESCE(SUM(status = 'rejected'), 0) AS rejected, "
+            "COALESCE(SUM(status = 'error'), 0) AS errors, COALESCE(SUM(status IN ('detected', 'rendering')), 0) AS processing, "
+            "COALESCE(SUM(duplicate_of IS NOT NULL), 0) AS duplicates, COALESCE(SUM(status = 'expired'), 0) AS expired "
+            "FROM clips WHERE created_at > ?" + (" AND project_id = ?" if project else ""),
+            time.time() - 86400, *([project] if project else []))
+        counts_cache[project] = (time.time(), row)
+        return row
+
+    def clip_list_item(c: dict, pubs: list[dict]) -> dict:
+        out = {k: v for k, v in c.items() if k not in ("judge", "safety", "transcript", "path")}
+        if isinstance(out.get("meta"), dict):
+            out["meta"] = {"title": out["meta"].get("title")}
+        out["has_file"] = bool(c.get("path") and os.path.exists(c["path"]))
+        out["has_source"] = out["has_source_preview"] = False
+        out["publications"] = [{"id": p["id"], "target_id": p["target_id"], "status": p["status"]} for p in pubs]
+        prof = app.profile(c["login"])
+        out["streamer"] = {"name": prof.get("display_name") or c["login"], "avatar": prof.get("avatar")}
+        return out
+
     @api.get("/api/clips")
-    async def clips(view: str = "", login: str = "", limit: int = 40, before: int = 0, min_score: float = 0,
-                    sort: str = "new", project: int = 0, q: str = "", clean: int = 0):
+    def clips(view: str = "", login: str = "", limit: int = 40, before: int = 0, min_score: float = 0,
+              sort: str = "new", project: int = 0, q: str = "", clean: int = 0):
         where, args = ["score >= ?"], [min_score]
-        cargs: list = []
         if project:
             where.append("project_id = ?")
             args.append(project)
-            cargs.append(project)
         views = {
             "review": "status = 'ready' AND path IS NOT NULL AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id)",
             "published": "status = 'published'", "rejected": "status = 'rejected'", "errors": "status = 'error'",
@@ -282,8 +319,10 @@ def create_api(app: "App") -> FastAPI:
             where.append("id < ?")
             args.append(before)
         order = "score DESC, id DESC" if sort == "score" else "id DESC"
-        fetch = 1500 if (clean or q.strip() or sort == "virality") else min(limit, 200)
-        rows = store.rows(f"SELECT * FROM clips WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?", *args, fetch)
+        heavy = bool(clean or q.strip() or sort == "virality")
+        cols = LIST_COLS + (", judge, safety, transcript" if heavy else "")
+        rows = store.rows(f"SELECT {cols} FROM clips WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?", *args,
+                          1500 if heavy else min(limit, 200))
         if q.strip():
             needle = q.strip().casefold()
             rows = [r for r in rows if needle in f"{r.get('title') or ''} {r['login']} {r.get('transcript') or ''}".casefold()]
@@ -292,10 +331,13 @@ def create_api(app: "App") -> FastAPI:
         if sort == "virality":
             rows.sort(key=lambda r: -clip_virality(r))
         rows = rows[:min(limit, 200)]
-        counts = {k: store.row(f"SELECT COUNT(*) AS n FROM clips WHERE {v} AND created_at > ?"
-                               + (" AND project_id = ?" if project else ""), time.time() - 86400, *cargs)["n"]
-                  for k, v in views.items()}
-        return {"items": [clip_out(r) for r in rows], "counts": counts}
+        pubs: dict[int, list] = {}
+        for p in store.publications([r["id"] for r in rows]):
+            pubs.setdefault(p["clip_id"], []).append(p)
+        c = clip_counts(project)
+        counts = {"review": c["review"], "published": c["published"], "rejected": c["rejected"], "errors": c["errors"],
+                  "processing": c["processing"], "duplicates": c["duplicates"], "expired": c["expired"]}
+        return {"items": [clip_list_item(r, pubs.get(r["id"], [])) for r in rows], "counts": counts}
 
     @api.get("/api/clips/{clip_id}")
     async def clip(clip_id: int):
@@ -504,7 +546,7 @@ def create_api(app: "App") -> FastAPI:
         return {"ok": True}
 
     @api.get("/api/stats")
-    async def stats(days: int = 7, project: int = 0):
+    def stats(days: int = 7, project: int = 0):
         since = time.time() - max(1, min(days, 90)) * 86400
         pw, pa = (" AND project_id = ?", [project]) if project else ("", [])
         by_streamer = store.rows(
@@ -597,7 +639,7 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- streamers ----
     @api.get("/api/streamers")
-    async def streamers(project: int = 0):
+    def streamers(project: int = 0):
         live = {login: ch for login, ch in app.channels.items() if not project or ch.project_id == project}
         out = []
         for p in store.streamers(project_id=project):
@@ -682,7 +724,7 @@ def create_api(app: "App") -> FastAPI:
                 "default_caption": CAPTIONS[t["kind"]], "plan": app.publisher.plan(t)}
 
     @api.get("/api/targets")
-    async def targets(request: Request, project: int = 0):
+    def targets(request: Request, project: int = 0):
         hide = request.state.user["role"] != "owner"
         return {"fields": FIELDS, "captions": CAPTIONS, "targets": [target_out(t, hide) for t in store.targets(project_id=project)],
                 "policy": {"categories": policy.CATEGORIES, "themes": policy.THEMES, "presets": policy.PRESETS}}
@@ -775,7 +817,15 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- brain ----
     @api.get("/api/brain")
-    async def brain(hours: float = 24):
+    def brain(hours: float = 24):
+        hit = brain_cache.get(hours)
+        if hit and time.time() - hit[0] < 30:
+            return hit[1]
+        out = brain_compute(hours)
+        brain_cache[hours] = (time.time(), out)
+        return out
+
+    def brain_compute(hours: float):
         m = app.brain.metrics(hours)
         recent = store.rows(
             "SELECT v.slug, v.login, v.title, v.created, v.duration, v.views, v.clip_id, c.source, c.score, "
@@ -794,7 +844,7 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- health / alerts / log ----
     @api.get("/api/health")
-    async def health():
+    def health():
         return app.monitor.health()
 
     @api.post("/api/alerts/link")

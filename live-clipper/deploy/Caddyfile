@@ -1,5 +1,5 @@
 {$LC_DOMAIN} {
-	encode gzip
+	encode zstd gzip
 	reverse_proxy clipper:8080 {
 		flush_interval -1
 	}

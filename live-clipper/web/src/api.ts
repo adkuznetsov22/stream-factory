@@ -26,21 +26,28 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
+const swr = new Map<string, unknown>();
+export function prefetch(path: string) { if (!swr.has(path)) api(path).then((d) => swr.set(path, d)).catch(() => {}); }
+
+/** Stale-while-revalidate: cached data shows instantly on page open and is refreshed in the background. */
 export function useApi<T>(path: string | null, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
+  const [data, setData] = useState<T | null>(() => (path && (swr.get(path) as T)) || null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !(path && swr.has(path)));
   const seq = useRef(0);
   const reload = async () => {
     if (!path) return;
     const n = ++seq.current;
-    setLoading(true);
-    try { const d = await api<T>(path); if (n === seq.current) { setData(d); setError(null); } }
+    if (!swr.has(path)) setLoading(true);
+    try { const d = await api<T>(path); swr.set(path, d); if (n === seq.current) { setData(d); setError(null); } }
     catch (e) { if (n === seq.current) setError((e as Error).message); }
     finally { if (n === seq.current) setLoading(false); }
   };
-  useEffect(() => { reload(); }, [path, ...deps]);
-  return { data, setData, error, loading, reload };
+  useEffect(() => {
+    if (path && swr.has(path)) { setData(swr.get(path) as T); setLoading(false); } else if (path) { setData(null); }
+    reload();
+  }, [path, ...deps]);
+  return { data, setData: (d: T | null) => { if (path && d) swr.set(path, d); setData(d); }, error, loading, reload };
 }
 
 export type Plan = { state: string; reason: string; at: number | null; today: number; queued: number };

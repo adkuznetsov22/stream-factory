@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     whisper_model: str = "small"
     whisper_device: str = "auto"
     whisper_compute_type: str = "int8"
+    whisper_cpu_threads: int = 2
 
     # Titles
     openrouter_api_key: str | None = None
