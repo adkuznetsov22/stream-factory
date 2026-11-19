@@ -264,3 +264,20 @@ def test_filters_batch_stats():
 
 
 test_filters_batch_stats()
+
+
+def test_preview_small():
+    import asyncio
+    import subprocess
+    from live_clipper.render import make_preview
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:d=4:r=30", "-f", "lavfi", "-i",
+                        "sine=d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest", str(d / "clip.mp4")], check=True)
+        asyncio.run(make_preview(d / "clip.mp4", d / "preview.mp4"))
+        big, small = (d / "clip.mp4").stat().st_size, (d / "preview.mp4").stat().st_size
+        assert small < big / 3 and small > 1000, (big, small)
+        print("ok: light preview", big, "->", small)
+
+
+test_preview_small()

@@ -12,7 +12,7 @@ const PUB: Record<string, [string, Tone]> = { queued: ["в очереди", "war
 const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
 function Thumb({ c }: { c: Clip }) {
-  return c.has_file ? <img src={`/media/${c.id}/thumb.jpg?v=${c.version}`} className="h-20 w-[45px] shrink-0 rounded object-cover bg-black" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
+  return c.has_file ? <img loading="lazy" decoding="async" src={`/media/${c.id}/thumb.jpg?v=${c.version}`} className="h-20 w-[45px] shrink-0 rounded object-cover bg-black" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
     : <div className="grid h-20 w-[45px] shrink-0 place-items-center rounded bg-panel2"><Clapperboard className="size-4 text-muted" /></div>;
 }
 
@@ -63,7 +63,7 @@ function Trim({ c, value, onChange }: { c: Clip; value: [number, number]; onChan
 
 function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChanged: () => void }) {
   const { data: c, setData, reload } = useApi<Clip>(`/api/clips/${id}`);
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(); const [hd, setHd] = useState(false);
   const [tab, setTab] = useState<"post" | "edit" | "why">("post");
   const [meta, setMeta] = useState({ title: "", description: "" });
   const [edit, setEdit] = useState<any>(null);
@@ -100,7 +100,8 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
     {c.status === "error" && <div className="border-b border-err/30 bg-err/10 px-4 py-2 text-sm text-err">{c.error}</div>}
     <div className="grid gap-5 p-4 lg:grid-cols-[300px_1fr]">
       <div>
-        {c.has_file && !rendering ? <video key={c.version} src={`/media/${c.id}/clip.mp4?v=${c.version}`} controls autoPlay muted playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
+        {c.has_file && !rendering ? <><video key={c.version + (hd ? "hd" : "lo")} src={`/media/${c.id}/${hd || !c.has_preview ? "clip" : "preview"}.mp4?v=${c.version}`} controls preload="metadata" playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
+          {c.has_preview && <button className="mt-1 text-[11px] text-muted underline" onClick={() => setHd(!hd)}>{hd ? "лёгкое превью (быстрее)" : "полное качество (тяжелее)"}</button>}</>
           : <div className="grid aspect-[9/16] w-full place-items-center rounded-lg bg-black text-sm text-muted">{rendering ? <span className="flex items-center gap-2"><RefreshCw className="size-4 animate-spin" />собирается…</span> : "файл удалён по сроку хранения"}</div>}
       </div>
       <div className="min-w-0">

@@ -256,6 +256,7 @@ def create_api(app: "App") -> FastAPI:
         out["has_file"] = bool(d and (d / "clip.mp4").exists())
         out["has_source"] = bool(c.get("src_path") and Path(c["src_path"]).exists())
         out["has_source_preview"] = bool(d and (d / "source.mp4").exists())
+        out["has_preview"] = bool(d and (d / "preview.mp4").exists())
         out["publications"] = store.rows("SELECT * FROM publications WHERE clip_id = ? ORDER BY id", c["id"])
         prof = app.profile(c["login"])
         out["streamer"] = {"name": prof.get("display_name") or c["login"], "avatar": prof.get("avatar")}
@@ -485,14 +486,15 @@ def create_api(app: "App") -> FastAPI:
         return FileResponse(f, headers={"Cache-Control": "no-cache"})
 
     @api.get("/media/{clip_id}/{name}")
-    async def media(clip_id: int, name: str):
+    async def media(clip_id: int, name: str, v: str = ""):
         c = get_clip(clip_id)
-        if name not in ("clip.mp4", "thumb.jpg", "source.mp4") or not c["path"]:
+        if name not in ("clip.mp4", "thumb.jpg", "source.mp4", "preview.mp4") or not c["path"]:
             raise HTTPException(404)
         f = Path(c["path"]).parent / name
         if not f.exists():
             raise HTTPException(404)
-        return FileResponse(f, headers={"Cache-Control": "no-cache"})
+        cache = "public, max-age=31536000, immutable" if v and name in ("thumb.jpg", "preview.mp4", "clip.mp4") else "no-cache"
+        return FileResponse(f, headers={"Cache-Control": cache})
 
     # ---- live ----
     @api.post("/api/channels/{login}/clip")

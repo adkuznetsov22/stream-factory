@@ -39,13 +39,21 @@ async def grab_frame(src: Path, out: Path, width: int = 960, at: float = 0.0):
     os.replace(tmp, out)
 
 
+async def make_preview(video: Path, out: Path):
+    """Light 240p copy for the panel: a few hundred KB instead of megabytes over a slow link."""
+    tmp = out.with_name("preview.tmp.mp4")
+    await run_ffmpeg(["-i", str(video.resolve()), "-vf", "scale=-2:426", "-c:v", "libx264", "-preset", "veryfast", "-crf", "34",
+                      "-r", "24", "-c:a", "aac", "-b:a", "32k", "-ac", "1", "-movflags", "+faststart", str(tmp.resolve())], out.parent)
+    os.replace(tmp, out)
+
+
 async def best_thumb(video: Path, out: Path, duration: float):
     """Thumbnail from the most detailed of a few frames (the first second is often black or a fade)."""
     best, best_size = None, -1
     for i, at in enumerate(t for t in (1.0, 3.0, 5.0, 8.0, 11.0) if t < max(duration - 0.5, 1.5)):
         tmp = out.with_name(f"thumb{i}.tmp.jpg")
         try:
-            await grab_frame(video, tmp, width=360, at=at)
+            await grab_frame(video, tmp, width=200, at=at)
         except Exception:
             continue
         size = tmp.stat().st_size
@@ -222,4 +230,8 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
     )
     os.replace(clip_dir / "clip.tmp.mp4", clip_dir / "clip.mp4")
     await best_thumb(clip_dir / "clip.mp4", clip_dir / "thumb.jpg", spec.trim_end - spec.trim_start)
+    try:
+        await make_preview(clip_dir / "clip.mp4", clip_dir / "preview.mp4")
+    except Exception:
+        log.warning("не удалось сделать лёгкое превью %s", clip_dir.name)
     return clip_dir / "clip.mp4"

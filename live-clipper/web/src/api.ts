@@ -75,7 +75,7 @@ export type Clip = {
   meta: { overlay?: string; title?: string; description?: string } | null;
   timings: Record<string, number> | null; reasons: Record<string, any> | null;
   edit: { trim_start: number; trim_end: number; overlay?: string; subtitles?: boolean; layout?: string; facecam?: number[] | null } | null;
-  src_duration: number | null; has_file: boolean; has_source: boolean; has_source_preview: boolean;
+  src_duration: number | null; has_file: boolean; has_source: boolean; has_source_preview: boolean; has_preview?: boolean;
   publications: Publication[]; streamer: { name: string; avatar: string | null };
   subs?: { start: number; end: number; text: string }[]; transcript?: string; stream_title?: string;
   posts?: Record<number, { title: string; caption: string }>;
