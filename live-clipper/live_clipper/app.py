@@ -337,11 +337,12 @@ class App:
         meta = await make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat)
         edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": meta["overlay"],
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
-        peak = m.peak - src_wall
-        if self.s.cold_open and peak - trim[0] >= 8 and trim[1] - peak >= 3:
-            edit["teaser"] = [round(peak - 1.0, 2), round(peak + 2.0, 2)]
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]
+        hot = [(sc, sec) for sec, sc in hype if trim[0] + 8 <= sec <= trim[1] - 3]
+        if self.s.cold_open and hot:
+            top = max(hot)[1]
+            edit["teaser"] = [round(top - 1.0, 2), round(top + 2.0, 2)]
         titles = [r["title"] for r in self.store.rows("SELECT title FROM viewer_clips WHERE clip_id = ?", clip_id)]
         safety = heuristic_safety(transcript, m.chat, titles)
         verdict = await safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles)
