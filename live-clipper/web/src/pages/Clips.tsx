@@ -129,6 +129,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
           </div>
           <div className="flex flex-wrap gap-2 border-t border-line pt-4">
             <Button variant="primary" icon={<Send className="size-4" />} disabled={!c.has_file || !sel.length || rendering} loading={busy === "pub"} onClick={publish}>Опубликовать <kbd className="ml-1 text-[10px] opacity-70">P</kbd></Button>
+            <a href={`/api/clips/${c.id}/package`} download title="Видео и готовый текст одним файлом для ручной публикации в TikTok и Instagram"><Button icon={<Download className="size-4" />} disabled={!c.has_file}>Пакет для TikTok / Reels</Button></a>
             {c.status !== "rejected" ? <Button variant="danger" icon={<X className="size-4" />} loading={busy === "rej"} onClick={reject}>Отклонить <kbd className="ml-1 text-[10px] opacity-70">R</kbd></Button>
               : <Button icon={<RotateCcw className="size-4" />} onClick={() => run("restore", () => api<Clip>(`/api/clips/${c.id}/restore`, { body: {} })).then((x) => x && setData(x))}>Вернуть</Button>}
           </div>

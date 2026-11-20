@@ -379,3 +379,25 @@ def test_ffmpeg_timeout():
 
 
 test_ffmpeg_timeout()
+
+
+def test_package_zip():
+    import io
+    import zipfile
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"video")
+        cid = a.store.add("buster", 0, 1, 5.0)
+        a.store.update(cid, status="ready", path=str(d / "clip.mp4"), meta={"title": "Заголовок", "description": "Описание"})
+        r = c.get(f"/api/clips/{cid}/package")
+        assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        assert sorted(z.namelist()) == sorted([f"clip_{cid}.mp4", "README.txt", "caption.txt"]), z.namelist()
+        cap = z.read("caption.txt").decode()
+        assert "Заголовок" in cap and "twitch.tv/buster" in cap and "#gta6" in cap, cap
+        assert c.get("/api/clips/9999/package").status_code == 404
+        print("ok: publication package")
+
+
+test_package_zip()

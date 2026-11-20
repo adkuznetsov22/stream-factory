@@ -410,6 +410,28 @@ def create_api(app: "App") -> FastAPI:
             store.update(clip_id, status="ready")
         return await clip(clip_id)
 
+    @api.get("/api/clips/{clip_id}/package")
+    def clip_package(clip_id: int):
+        """Everything for a manual post (TikTok, Instagram Reels): the video plus a ready caption in one zip."""
+        import io
+        import zipfile
+
+        c = get_clip(clip_id)
+        if not c["path"] or not Path(c["path"]).exists():
+            raise HTTPException(404, "файл клипа уже удалён")
+        meta = c.get("meta") or {}
+        tags = " ".join(app.s.hashtags)
+        caption = f"{meta.get('title') or c.get('title') or ''}\n\n{meta.get('description') or ''}\n\nСтрим: https://twitch.tv/{c['login']}\n{tags}\n"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+            z.write(c["path"], f"clip_{clip_id}.mp4")
+            z.writestr("caption.txt", caption)
+            z.writestr("README.txt", "1) Загрузите clip_%d.mp4 в TikTok или Instagram Reels.\n2) Вставьте текст из caption.txt "
+                       "(у каждого аккаунта меняйте заголовок и порядок хэштегов).\n3) Не публикуйте один клип на много аккаунтов подряд.\n" % clip_id)
+        buf.seek(0)
+        return StreamingResponse(buf, media_type="application/zip",
+                                 headers={"Content-Disposition": f'attachment; filename="clip_{clip_id}_package.zip"'})
+
     @api.post("/api/clips/batch")
     async def batch_clips(body: dict = Body()):
         """Decisions for hand-picked clips: reject, or publish to the chosen targets."""
