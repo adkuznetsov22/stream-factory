@@ -22,12 +22,20 @@ W, H = 1080, 1920
 LAYOUTS = ("blur", "facecam", "full")
 
 
-async def run_ffmpeg(args: list[str], cwd: Path):
+FFMPEG_TIMEOUT = 600
+
+
+async def run_ffmpeg(args: list[str], cwd: Path, timeout: float = FFMPEG_TIMEOUT):
     proc = await asyncio.create_subprocess_exec(
-        *(["nice", "-n", "10"] if NICE else []), "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args,
+        *(["nice", "-n", "10"] if NICE else []), "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error", *args,
         cwd=cwd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
     )
-    _, err = await proc.communicate()
+    try:
+        _, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise RuntimeError(f"ffmpeg завис и был остановлен через {timeout:.0f} с")
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed: {err.decode(errors='ignore')[-800:]}")
 
@@ -189,6 +197,7 @@ class RenderSpec:
     blur: list[list[float]] = field(default_factory=list)
     mute: list[list[float]] = field(default_factory=list)
     teaser: list[float] | None = None
+    cut_at: float | None = None
 
 
 def _blur_prefix(fps: int, boxes: list[list[float]]) -> str:
@@ -284,7 +293,44 @@ async def build_cold_open(clip_dir: Path, spec: RenderSpec) -> RenderSpec | None
     mute += [[max(m0, spec.trim_start) - spec.trim_start + d, min(m1, spec.trim_end) - spec.trim_start + d]
              for m0, m1 in spec.mute if m1 > spec.trim_start and m0 < spec.trim_end]
     return RenderSpec(trim_start=0.0, trim_end=d + main, overlay=spec.overlay, credit=spec.credit, layout=spec.layout,
-                      facecam=spec.facecam, subtitles=spec.subtitles, lines=lines, blur=spec.blur, mute=mute)
+                      facecam=spec.facecam, subtitles=spec.subtitles, lines=lines, blur=spec.blur, mute=mute, cut_at=d)
+
+
+SFX = {
+    # low thump + short noise burst: the "hit" on the first frame
+    "impact.wav": ["-f", "lavfi", "-i", "sine=f=52:d=1.0", "-f", "lavfi", "-i", "anoisesrc=d=0.18:c=brown:a=0.9",
+                   "-filter_complex", "[0]afade=t=out:st=0.03:d=0.95,volume=2.2[a];[1]lowpass=f=900,afade=t=out:st=0.02:d=0.16[b];"
+                                      "[a][b]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.9"],
+    # filtered noise rising and falling: the "whoosh" over the cut into the story
+    "whoosh.wav": ["-f", "lavfi", "-i", "anoisesrc=d=0.8:c=pink:a=0.8", "-af",
+                   "highpass=f=400,lowpass=f=5200,afade=t=in:st=0:d=0.45,afade=t=out:st=0.45:d=0.35,volume=1.6,alimiter=limit=0.9"],
+}
+
+
+async def ensure_sfx(s: Settings) -> Path:
+    """Synthesised sound effects (no third-party audio, so nothing for Content ID to claim); built once per data dir."""
+    folder = s.data_dir / "sfx"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, args in SFX.items():
+        if not (folder / name).exists():
+            await run_ffmpeg([*args, "-ar", "44100", "-ac", "2", name + ".tmp.wav"], folder)
+            os.replace(folder / (name + ".tmp.wav"), folder / name)
+    return folder
+
+
+def _audio_graph(spec: RenderSpec, sfx: bool = True) -> str:
+    """Stream audio (profanity muted) + impact on the first frame + whoosh over the cut, then loudness to -14 LUFS."""
+    mutes = ",".join(f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0" for a, b in spec.mute)
+    if not sfx:
+        return f"[0:a]{mutes + ',' if mutes else ''}loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+    parts = [f"[0:a]{mutes + ',' if mutes else ''}anull[a0]", "[1:a]volume=0.8[s1]"]
+    mix = ["[a0]", "[s1]"]
+    if spec.cut_at:
+        delay = max(int((spec.cut_at - 0.45) * 1000), 0)
+        parts.append(f"[2:a]adelay={delay}|{delay},volume=0.55[s2]")
+        mix.append("[s2]")
+    parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+    return ";".join(parts)
 
 
 async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
@@ -294,14 +340,21 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
         if cold:
             spec, source = cold, "cold.ts"
     vf, _ = _video_filter(s, spec, clip_dir)
-    await run_ffmpeg(
-        ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", source,
-         "-filter_complex", vf, "-map", "[v]", "-map", "0:a:0?", *_encoder_args(s), "-pix_fmt", "yuv420p",
-         "-af", ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
-                          for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=11"]),
-         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "clip.tmp.mp4"],
-        clip_dir,
-    )
+    head = ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", source]
+    tail = [*_encoder_args(s), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "clip.tmp.mp4"]
+    plain_af = ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
+                         for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=11"])
+    done = False
+    if s.sfx:
+        try:
+            sfx = await ensure_sfx(s)
+            extra = ["-i", str(sfx / "impact.wav"), *(["-i", str(sfx / "whoosh.wav")] if spec.cut_at else [])]
+            await run_ffmpeg([*head, *extra, "-filter_complex", vf + ";" + _audio_graph(spec), "-map", "[v]", "-map", "[aout]", *tail], clip_dir)
+            done = True
+        except Exception:
+            log.warning("звуковое оформление не собралось, клип без эффектов", exc_info=True)
+    if not done:
+        await run_ffmpeg([*head, "-filter_complex", vf + ";" + _audio_graph(spec, sfx=False), "-map", "[v]", "-map", "[aout]", *tail], clip_dir)
     (clip_dir / "cold.ts").unlink(missing_ok=True)
     os.replace(clip_dir / "clip.tmp.mp4", clip_dir / "clip.mp4")
     await best_thumb(clip_dir / "clip.mp4", clip_dir / "thumb.jpg", spec.trim_end - spec.trim_start)

@@ -329,3 +329,53 @@ def test_facecam_endpoint():
 
 
 test_facecam_endpoint()
+
+
+def test_sfx_mixed_into_audio():
+    import asyncio
+    import re
+    import subprocess
+    import live_clipper.render as R
+    R.FONT_FALLBACKS = ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", *R.FONT_FALLBACKS)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        s = Settings(data_dir=d, font_file="/nope")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=14:r=25", "-f", "lavfi", "-i",
+                        "anoisesrc=d=14:a=0.002:r=44100", "-t", "14", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(d / "src.ts")], check=True)
+
+        def level(path, a, b):
+            r = subprocess.run(["ffmpeg", "-nostdin", "-v", "info", "-ss", str(a), "-t", str(b - a), "-i", str(path), "-af", "volumedetect", "-vn", "-f", "null", "-"],
+                               capture_output=True, text=True).stderr
+            m = re.search(r"max_volume: (-?[\d.]+) dB", r)
+            return float(m.group(1)) if m else -99.0
+
+        spec = R.RenderSpec(trim_start=2.0, trim_end=12.0, overlay="x", credit="y", teaser=[5.0, 8.0])
+        asyncio.run(R.render_clip(s, d, spec))
+        (d / "clip.mp4").rename(d / "with.mp4")
+        s.sfx = False
+        asyncio.run(R.render_clip(s, d, spec))
+        plain = d / "clip.mp4"
+        assert (d / "sfx" / "impact.wav").exists() and (d / "sfx" / "whoosh.wav").exists()
+        bg = level(d / "with.mp4", 8.0, 10.0)
+        assert level(d / "with.mp4", 0.0, 0.6) > bg + 15, "impact missing at the start"
+        assert level(d / "with.mp4", 2.6, 3.4) > bg + 15, "whoosh missing over the cut"
+        assert abs(level(plain, 0.0, 0.6) - level(plain, 8.0, 10.0)) < 6, "plain render must stay flat"
+        print("ok: sfx mixed in, can be disabled")
+
+
+test_sfx_mixed_into_audio()
+
+
+def test_ffmpeg_timeout():
+    import asyncio
+    import live_clipper.render as R
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            asyncio.run(R.run_ffmpeg(["-re", "-f", "lavfi", "-i", "anoisesrc=d=60", "-f", "null", "-"], Path(tmp), timeout=1))
+            raise AssertionError("must time out")
+        except RuntimeError as e:
+            assert "остановлен" in str(e), e
+        print("ok: ffmpeg timeout")
+
+
+test_ffmpeg_timeout()
