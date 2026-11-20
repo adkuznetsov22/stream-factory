@@ -9,7 +9,7 @@ type S = { login: string; display_name: string | null; avatar: string | null; li
 
 function FacecamPicker({ s, onSave }: { s: S; onSave: (rect: number[] | null) => void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [rect, setRect] = useState<number[] | null>(s.facecam);
+  const [rect, setRect] = useState<number[] | null>(s.facecam); const [finding, setFinding] = useState(false);
   const start = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect(); const x0 = (e.clientX - r.left) / r.width, y0 = (e.clientY - r.top) / r.height;
     (e.target as Element).setPointerCapture(e.pointerId);
@@ -19,12 +19,13 @@ function FacecamPicker({ s, onSave }: { s: S; onSave: (rect: number[] | null) =>
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   };
   return <div>
-    <p className="mb-3 text-sm text-muted">Выделите мышкой вебку стримера на кадре. В раскладке «вебка сверху» эта область займёт верх ролика, игра — низ.</p>
+    <p className="mb-3 text-sm text-muted">Нажмите «Найти автоматически» или выделите вебку мышкой, затем проверьте рамку и сохраните. Автопоиск находит вебку примерно в половине случаев. В раскладке «вебка сверху» эта область займёт верх ролика, игра — низ.</p>
     {s.has_preview ? <div ref={box} onPointerDown={start} className="relative cursor-crosshair select-none overflow-hidden rounded-lg">
       <img src={`/media/preview/${s.login}.jpg?t=${Date.now()}`} className="pointer-events-none w-full" />
       {rect && <div className="absolute border-2 border-accent bg-accent/15 shadow-[0_0_0_9999px_rgba(0,0,0,.5)]" style={{ left: `${rect[0] * 100}%`, top: `${rect[1] * 100}%`, width: `${rect[2] * 100}%`, height: `${rect[3] * 100}%` }} />}
     </div> : <div className="rounded-lg bg-bg p-8 text-center text-sm text-muted">Кадра нет: стример сейчас не в эфире. Вебку можно отметить, когда он начнёт стрим.</div>}
-    <div className="mt-3 flex gap-2"><Button variant="primary" disabled={!rect || rect[2] < 0.03} onClick={() => onSave(rect)}>Сохранить вебку</Button>
+    <div className="mt-3 flex flex-wrap gap-2"><Button disabled={!s.has_preview} loading={finding} onClick={async () => { setFinding(true); try { const r = await api<any>(`/api/streamers/${s.login}/facecam/auto`, { body: {} }); if (r.facecam) setRect(r.facecam); else alert(r.message); } catch (e) { alert((e as Error).message); } setFinding(false); }}>Найти автоматически</Button>
+      <Button variant="primary" disabled={!rect || rect[2] < 0.03} onClick={() => onSave(rect)}>Сохранить вебку</Button>
       {s.facecam && <Button variant="ghost" onClick={() => onSave(null)}>Убрать</Button>}</div>
   </div>;
 }

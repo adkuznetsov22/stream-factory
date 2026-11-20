@@ -316,3 +316,16 @@ def test_cold_open():
 
 
 test_cold_open()
+
+
+def test_facecam_endpoint():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        assert c.post("/api/streamers/nobody/facecam/auto").status_code == 404
+        from live_clipper.facecam import detect_facecam
+        assert detect_facecam(Path(tmp) / "missing.jpg") is None
+        print("ok: facecam endpoint")
+
+
+test_facecam_endpoint()

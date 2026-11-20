@@ -697,6 +697,17 @@ def create_api(app: "App") -> FastAPI:
         app.reload_profiles()
         return store.streamer(login)
 
+    @api.post("/api/streamers/{login}/facecam/auto")
+    async def facecam_auto(login: str):
+        """Suggest the webcam rectangle from the current live frame; the owner confirms it on the picker."""
+        from .facecam import detect_facecam
+
+        frame = app.previews / f"{login.lower()}.jpg"
+        if not frame.exists():
+            raise HTTPException(404, "нет кадра: стример сейчас не в эфире")
+        rect = await asyncio.to_thread(detect_facecam, frame)
+        return {"facecam": rect, "message": None if rect else "Вебку не нашёл: отметьте её мышкой"}
+
     @api.delete("/api/streamers/{login}")
     async def delete_streamer(login: str):
         store.delete_streamer(login.lower())
