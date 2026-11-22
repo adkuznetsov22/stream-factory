@@ -46,7 +46,8 @@ COLUMNS = {
               "version": "INTEGER DEFAULT 1", "updated_at": "REAL", "stream_title": "TEXT",
               "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL", "project_id": "INTEGER"},
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
-                "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER"},
+                "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
+                "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0"},
     "streamers": {"project_id": "INTEGER"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL"},
 }

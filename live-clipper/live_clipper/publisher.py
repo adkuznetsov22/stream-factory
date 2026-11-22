@@ -15,6 +15,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+BLOCKED_STATES = ('paused', 'limited', 'banned')
+AUTO_PAUSE_ERRORS = 3
+
+
 class Publisher:
     """Per-target publication queue: auto-picks the best fresh clip within each target's rules."""
 
@@ -107,6 +111,9 @@ class Publisher:
         base = {"today": st["n"], "queued": queued, "at": None}
         if not t["enabled"]:
             return {**base, "state": "off", "reason": "площадка выключена"}
+        if t.get("acct_state") in BLOCKED_STATES:
+            return {**base, "state": "account", "reason": {"paused": "аккаунт на паузе", "limited": "аккаунт ограничен платформой",
+                                                           "banned": "аккаунт заблокирован"}[t["acct_state"]]}
         if self.app.s.publish_paused:
             return {**base, "state": "paused", "reason": "вся публикация на паузе"}
         if t["id"] in self.busy:
@@ -134,7 +141,7 @@ class Publisher:
         if self.app.s.publish_paused:
             return tasks
         for t in self.store.targets(enabled_only=True):
-            if t["id"] in self.busy or self.quiet_until(t) or t["kind"] == "tiktok_bridge":
+            if t["id"] in self.busy or self.quiet_until(t) or t["kind"] == "tiktok_bridge" or t.get("acct_state") in BLOCKED_STATES:
                 continue
             pub = self.store.row("SELECT id, clip_id FROM publications WHERE target_id = ? AND status = 'queued' "
                                  "ORDER BY id LIMIT 1", t["id"])
@@ -160,7 +167,7 @@ class Publisher:
         if self.app.s.publish_paused:
             return None
         for t in self.store.targets(enabled_only=True):
-            if t["kind"] != "tiktok_bridge" or t["id"] in self.busy or self.quiet_until(t):
+            if t["kind"] != "tiktok_bridge" or t["id"] in self.busy or self.quiet_until(t) or t.get("acct_state") in BLOCKED_STATES:
                 continue
             if self.store.row("SELECT 1 AS x FROM publications WHERE target_id = ? AND status = 'publishing'", t["id"]):
                 continue
@@ -188,6 +195,18 @@ class Publisher:
                     "title": post["title"], "run_at": run_at}
         return None
 
+    def note_outcome(self, target_id: int, ok: bool, error: str | None = None):
+        """Consecutive failures pause the account by themselves; one success resets the count."""
+        t = self.store.target(target_id)
+        if not t:
+            return
+        streak = 0 if ok else (t.get("error_streak") or 0) + 1
+        fields = {"error_streak": streak}
+        if streak >= AUTO_PAUSE_ERRORS and t.get("acct_state") not in BLOCKED_STATES:
+            fields["acct_state"] = "paused"
+            self.app.monitor.alert(f"pause:{target_id}", f"Аккаунт «{t['name']}» поставлен на паузу: {streak} ошибок подряд ({(error or '')[:200]})")
+        self.store.update_target(target_id, **fields)
+
     def bridge_result(self, pub_id: int, ok: bool, url: str | None, error: str | None, retry: bool = False, job_id: str | None = None):
         pub = self.store.row("SELECT * FROM publications WHERE id = ?", pub_id)
         if not pub or pub["status"] != "publishing":
@@ -199,8 +218,10 @@ class Publisher:
         elif ok:
             self.store.update_publication(pub_id, status="done", url=url, done_at=time.time(), error=None)
             self.store.update(pub["clip_id"], status="published")
+            self.note_outcome(pub["target_id"], True)
         else:
             self.store.update_publication(pub_id, status="error", error=(error or "ошибка моста")[:500], done_at=time.time())
+            self.note_outcome(pub["target_id"], False, error)
             self.app.monitor.alert(f"pub:{pub['target_id']}", f"Мост не опубликовал: {(error or '')[:300]}")
 
     async def loop(self):
@@ -234,10 +255,12 @@ class Publisher:
             self.store.update_publication(pub_id, status="done", url=res.get("url"), remote=res.get("remote"),
                                           done_at=time.time(), error=None)
             self.store.update(clip_id, status="published")
+            self.note_outcome(t["id"], True)
             log.info("опубликовано #%d → %s: %s", clip_id, t["name"], res.get("url") or "ok")
         except Exception as e:
             log.error("публикация #%d → %s не удалась: %s", clip_id, t["name"], e)
             self.store.update_publication(pub_id, status="error", error=str(e)[:500], done_at=time.time())
+            self.note_outcome(t["id"], False, str(e))
             self.app.monitor.alert(f"pub:{t['id']}", f"Публикация в «{t['name']}» не удалась: {str(e)[:300]}")
         finally:
             self.busy.discard(t["id"])

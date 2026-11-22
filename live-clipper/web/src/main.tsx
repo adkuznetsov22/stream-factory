@@ -17,6 +17,7 @@ const Brain = lazy(() => import("./pages/Brain"));
 const Projects = lazy(() => import("./pages/Projects"));
 const Team = lazy(() => import("./pages/Team"));
 const Stats = lazy(() => import("./pages/Stats"));
+const Accounts = lazy(() => import("./pages/Accounts"));
 
 const StatusCtx = createContext<Status | null>(null);
 export const useLive = () => useContext(StatusCtx);
@@ -33,6 +34,7 @@ const NAV: { to: string; label: string; icon: any; owner?: boolean; badge?: (s: 
   { to: "/clips", label: "Клипы", icon: Clapperboard, badge: (s: Status) => s.pending_review },
   { to: "/publications", label: "Публикации", icon: Send },
   { to: "/stats", label: "Статистика", icon: BarChart3 },
+  { to: "/accounts", label: "Аккаунты", icon: Users, owner: true },
   { to: "/targets", label: "Площадки", icon: Share2, owner: true, badge: (s: Status) => s.targets.filter((t) => t.enabled && t.check_ok === 0).length || 0 },
   { to: "/streamers", label: "Стримеры", icon: Users },
   { to: "/projects", label: "Проекты", icon: Layers, owner: true },
@@ -104,6 +106,7 @@ function Shell() {
             <Route path="/projects" element={isOwner ? <Projects /> : <Navigate to="/" replace />} />
             <Route path="/team" element={isOwner ? <Team /> : <Navigate to="/" replace />} />
             <Route path="/stats" element={<Stats />} />
+            <Route path="/accounts" element={isOwner ? <Accounts /> : <Navigate to="/" replace />} />
             <Route path="/settings" element={isOwner ? <SettingsPage /> : <Navigate to="/" replace />} />
             <Route path="/health" element={isOwner ? <Health /> : <Navigate to="/" replace />} />
             <Route path="/brain" element={isOwner ? <Brain /> : <Navigate to="/" replace />} />

@@ -487,3 +487,45 @@ def test_bridge_accounts_cancel_schedule_retry():
 
 
 test_bridge_accounts_cancel_schedule_retry()
+
+
+def test_account_states_and_autopause():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        token = c.post("/api/bridge-token").json()["token"]
+        owner = dict(c.cookies)
+        H = {"Authorization": f"Bearer {token}"}
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A1"}, daily_limit=5, min_interval_min=0, mode="manual")
+        a.store.update_target(t, enabled=1, check_ok=1)
+
+        def queue_clip():
+            cid = a.store.add("buster", 0, 1, 5.0)
+            a.store.update(cid, status="ready", path=str(d / "clip.mp4"), meta={}, created_at=time.time())
+            return a.store.add_publication(cid, t)
+
+        rows = c.get("/api/accounts").json()["accounts"]
+        assert rows[0]["acct_state"] == "new" and rows[0]["day"] == 0
+        for _ in range(3):
+            pub = queue_clip()
+            c.cookies.clear()
+            job = c.get("/api/bridge/next", headers=H).json()["job"]
+            assert job and job["pub_id"] == pub
+            c.post(f"/api/bridge/{pub}/result", headers=H, json={"ok": False, "error": "start_failed"})
+            c.cookies.update(owner)
+        acc = c.get("/api/accounts").json()["accounts"][0]
+        assert acc["acct_state"] == "paused" and acc["error_streak"] == 3, acc
+        queue_clip()
+        c.cookies.clear()
+        assert c.get("/api/bridge/next", headers=H).json()["job"] is None, "paused account must not get posts"
+        c.cookies.update(owner)
+        assert c.put(f"/api/accounts/{t}", json={"acct_state": "bogus"}).status_code == 400
+        assert c.put(f"/api/accounts/{t}", json={"acct_state": "ready", "note": "прогрет вручную"}).status_code == 200
+        c.cookies.clear()
+        assert c.get("/api/bridge/next", headers=H).json()["job"] is not None, "ready account works again"
+        print("ok: account states, auto pause")
+
+
+test_account_states_and_autopause()

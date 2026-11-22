@@ -106,7 +106,7 @@ def is_clean(r: dict) -> bool:
 def create_api(app: "App") -> FastAPI:
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.store
-    owner_only = [(re.compile(r"^/api/(users|audit|alerts|bridge-token|bridge-info|bridge-import)"), None), (re.compile(r"^/api/(targets|projects|streamers)"), "write"),
+    owner_only = [(re.compile(r"^/api/(users|audit|alerts|bridge-token|bridge-info|bridge-import)"), None), (re.compile(r"^/api/(targets|projects|streamers|accounts)"), "write"),
                   (re.compile(r"^/api/settings"), "write")]
 
     def current_user(request: Request) -> dict | None:
@@ -197,6 +197,39 @@ def create_api(app: "App") -> FastAPI:
                                         bool(body.get("retry")), body.get("job_id"))
         except ValueError as e:
             raise HTTPException(409, str(e))
+        return {"ok": True}
+
+    @api.get("/api/accounts")
+    def accounts():
+        """Every account (publishing target) with its lifecycle state and recent activity, in one table."""
+        now = time.time()
+        ds = {str(a.get("id")): a for a in (kv_get("_bridge_state") or {}).get("accounts", [])}
+        out = []
+        for t in store.targets():
+            stats = store.row("SELECT COALESCE(SUM(status = 'done' AND done_at > ?), 0) AS day, COALESCE(SUM(status = 'done' AND done_at > ?), 0) AS week, "
+                              "COALESCE(SUM(status = 'queued'), 0) AS queued FROM publications WHERE target_id = ?", now - 86400, now - 7 * 86400, t["id"])
+            last = store.row("SELECT status, url, error, done_at FROM publications WHERE target_id = ? AND status IN ('done', 'error') "
+                             "ORDER BY done_at DESC LIMIT 1", t["id"])
+            remote = ds.get(str(t["config"].get("account_id"))) if t["kind"] == "tiktok_bridge" else None
+            out.append({"id": t["id"], "name": t["name"], "kind": t["kind"], "project_id": t.get("project_id"), "enabled": t["enabled"],
+                        "acct_state": t.get("acct_state") or "new", "note": t.get("note") or "", "error_streak": t.get("error_streak") or 0,
+                        "daily_limit": t["daily_limit"], "day": stats["day"], "week": stats["week"], "queued": stats["queued"],
+                        "last": last, "remote_status": (remote or {}).get("status"), "remote_group": (remote or {}).get("accountGroup")})
+        return {"accounts": out}
+
+    @api.put("/api/accounts/{target_id}")
+    def account_update(target_id: int, body: dict = Body()):
+        if not store.target(target_id):
+            raise HTTPException(404)
+        fields = {}
+        if "acct_state" in body:
+            if body["acct_state"] not in ("new", "ready", "paused", "limited", "banned"):
+                raise HTTPException(400, "состояние: new | ready | paused | limited | banned")
+            fields["acct_state"] = body["acct_state"]
+            fields["error_streak"] = 0
+        if "note" in body:
+            fields["note"] = str(body["note"])[:500]
+        store.update_target(target_id, **fields)
         return {"ok": True}
 
     @api.get("/api/bridge-info")
