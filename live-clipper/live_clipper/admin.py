@@ -106,7 +106,7 @@ def is_clean(r: dict) -> bool:
 def create_api(app: "App") -> FastAPI:
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.store
-    owner_only = [(re.compile(r"^/api/(users|audit|alerts)"), None), (re.compile(r"^/api/(targets|projects|streamers)"), "write"),
+    owner_only = [(re.compile(r"^/api/(users|audit|alerts|bridge-token)"), None), (re.compile(r"^/api/(targets|projects|streamers)"), "write"),
                   (re.compile(r"^/api/settings"), "write")]
 
     def current_user(request: Request) -> dict | None:
@@ -120,6 +120,12 @@ def create_api(app: "App") -> FastAPI:
     async def auth(request: Request, call_next):
         path, method = request.url.path, request.method
         request.state.user = None
+        if path.startswith("/api/bridge/"):
+            given = hashlib.sha256(request.headers.get("authorization", "").removeprefix("Bearer ").encode()).hexdigest()
+            stored = store.get_settings().get("_bridge_hash")
+            if not stored or not hmac.compare_digest(given, stored):
+                return JSONResponse({"detail": "unauthorized"}, status_code=401)
+            return await call_next(request)
         if (path.startswith("/api/") or path.startswith("/media/")) and path != "/api/login":
             user = request.state.user = current_user(request)
             if not user:
@@ -133,6 +139,34 @@ def create_api(app: "App") -> FastAPI:
         if user and method in ("POST", "PUT", "PATCH", "DELETE") and path != "/api/logout" and response.status_code < 400:
             store.log(user, f"{method} {path}")
         return response
+
+    @api.post("/api/bridge-token")
+    async def bridge_token():
+        """New token for the local bridge; shown once, only its hash is stored. The old token stops working."""
+        import secrets
+        token = "lcb_" + secrets.token_urlsafe(32)
+        store.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", "_bridge_hash",
+                      store._enc(json.dumps(hashlib.sha256(token.encode()).hexdigest())))
+        return {"token": token}
+
+    @api.get("/api/bridge/next")
+    def bridge_next():
+        return {"job": app.publisher.bridge_next()}
+
+    @api.get("/api/bridge/video/{clip_id}")
+    def bridge_video(clip_id: int):
+        c = get_clip(clip_id)
+        if not c["path"] or not Path(c["path"]).exists():
+            raise HTTPException(404)
+        return FileResponse(c["path"], media_type="video/mp4")
+
+    @api.post("/api/bridge/{pub_id}/result")
+    def bridge_result(pub_id: int, body: dict = Body()):
+        try:
+            app.publisher.bridge_result(pub_id, bool(body.get("ok")), body.get("url"), body.get("error"))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        return {"ok": True}
 
     @api.get("/healthz")
     async def healthz():
@@ -786,7 +820,7 @@ def create_api(app: "App") -> FastAPI:
     @api.post("/api/targets")
     async def add_target(body: dict = Body()):
         if body.get("kind") not in FIELDS:
-            raise HTTPException(400, "kind: telegram | vk | youtube")
+            raise HTTPException(400, "kind: telegram | vk | youtube | tiktok_bridge")
         fields = target_fields(body)
         fields.setdefault("name", body["kind"])
         pid = int(body.get("project_id") or app.default_project_id)

@@ -52,7 +52,7 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
 
 export type Plan = { state: string; reason: string; at: number | null; today: number; queued: number };
 export type TargetStatus = Plan & { project_id?: number | null; id: number; name: string; kind: Kind; enabled: number; mode: string; daily_limit: number; check_ok: number | null };
-export type Kind = "telegram" | "vk" | "youtube";
+export type Kind = "telegram" | "vk" | "youtube" | "tiktok_bridge";
 export type LiveChannel = {
   login: string; name: string; title: string; game: string; avatar: string | null; viewers: number; list: string;
   since: number; buffered_s: number; recording: boolean; warming: boolean; score: number; chat_z: number; audio_z: number;
@@ -107,7 +107,7 @@ export function useStatus() {
   return { status, connected };
 }
 
-export const KIND_LABEL: Record<Kind, string> = { telegram: "Telegram", vk: "VK", youtube: "YouTube" };
+export const KIND_LABEL: Record<Kind, string> = { telegram: "Telegram", vk: "VK", youtube: "YouTube", tiktok_bridge: "TikTok (мост)" };
 
 export function ago(ts: number | null | undefined) {
   if (!ts) return "—";

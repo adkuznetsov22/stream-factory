@@ -134,7 +134,7 @@ class Publisher:
         if self.app.s.publish_paused:
             return tasks
         for t in self.store.targets(enabled_only=True):
-            if t["id"] in self.busy or self.quiet_until(t):
+            if t["id"] in self.busy or self.quiet_until(t) or t["kind"] == "tiktok_bridge":
                 continue
             pub = self.store.row("SELECT id, clip_id FROM publications WHERE target_id = ? AND status = 'queued' "
                                  "ORDER BY id LIMIT 1", t["id"])
@@ -146,6 +146,45 @@ class Publisher:
                 self.busy.add(t["id"])
                 tasks.append(asyncio.create_task(self._publish(t, pub["id"], pub["clip_id"])))
         return tasks
+
+    def bridge_next(self) -> dict | None:
+        """Next post for the local DeadSouls bridge: one account, one clip that has never been posted anywhere."""
+        if self.app.s.publish_paused:
+            return None
+        for t in self.store.targets(enabled_only=True):
+            if t["kind"] != "tiktok_bridge" or t["id"] in self.busy or self.quiet_until(t):
+                continue
+            if self.store.row("SELECT 1 AS x FROM publications WHERE target_id = ? AND status = 'publishing'", t["id"]):
+                continue
+            pub = self.store.row("SELECT p.id, p.clip_id FROM publications p WHERE p.target_id = ? AND p.status = 'queued' "
+                                 "AND NOT EXISTS (SELECT 1 FROM publications q WHERE q.clip_id = p.clip_id AND q.id != p.id "
+                                 "AND q.status IN ('publishing', 'done')) ORDER BY p.id LIMIT 1", t["id"])
+            if not pub and t["mode"] == "auto" and self.plan(t)["state"] == "ready":
+                for c in self.candidates(t, limit=20):
+                    if not self.store.row("SELECT 1 AS x FROM publications WHERE clip_id = ?", c["id"]):
+                        pub_id = self.store.add_publication(c["id"], t["id"])
+                        pub = pub_id and {"id": pub_id, "clip_id": c["id"]}
+                        break
+            clip = pub and self.store.clip(pub["clip_id"])
+            if not clip or not clip["path"] or not Path(clip["path"]).exists():
+                continue
+            self.store.update_publication(pub["id"], status="publishing")
+            post = self.post_for(t, clip)
+            return {"pub_id": pub["id"], "clip_id": clip["id"], "target_id": t["id"], "target": t["name"],
+                    "account_id": str(t["config"].get("account_id", "")), "caption": post["caption"],
+                    "title": post["title"], "tags": post["tags"]}
+        return None
+
+    def bridge_result(self, pub_id: int, ok: bool, url: str | None, error: str | None):
+        pub = self.store.row("SELECT * FROM publications WHERE id = ?", pub_id)
+        if not pub or pub["status"] != "publishing":
+            raise ValueError("публикация не ожидает результата")
+        if ok:
+            self.store.update_publication(pub_id, status="done", url=url, done_at=time.time(), error=None)
+            self.store.update(pub["clip_id"], status="published")
+        else:
+            self.store.update_publication(pub_id, status="error", error=(error or "ошибка моста")[:500], done_at=time.time())
+            self.app.monitor.alert(f"pub:{pub['target_id']}", f"Мост не опубликовал: {(error or '')[:300]}")
 
     async def loop(self):
         for p in self.store.rows("SELECT id FROM publications WHERE status = 'publishing'"):

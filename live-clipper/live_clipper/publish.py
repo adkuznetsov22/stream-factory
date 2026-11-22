@@ -14,13 +14,15 @@ FIELDS = {
     "telegram": ["bot_token", "chat_id"],
     "vk": ["access_token", "group_id"],
     "youtube": ["client_id", "client_secret", "refresh_token", "privacy"],
+    "tiktok_bridge": ["account_id"],
 }
 CAPTIONS = {
     "telegram": "{title}\n\n{description}\n\n▶️ {link}\n{hashtags}",
     "vk": "{description}\n\nСтрим: {link}\n{hashtags}",
     "youtube": "{description}\n\nСтрим: {link}\n{hashtags} #shorts",
+    "tiktok_bridge": "{title}\n\n{hashtags}",
 }
-LIMITS = {"telegram": 1024, "vk": 5000, "youtube": 4900}
+LIMITS = {"telegram": 1024, "vk": 5000, "youtube": 4900, "tiktok_bridge": 2000}
 
 
 class _Fmt(dict):
@@ -203,8 +205,18 @@ async def test_youtube(client, cfg) -> str:
     return await check_youtube(client, cfg) + ". Пробную загрузку не делаем: она тратит 1600 единиц квоты"
 
 
-PUBLISHERS = {"telegram": telegram, "vk": vk, "youtube": youtube}
+async def tiktok_bridge(client, cfg, path, post):
+    raise RuntimeError("публикует локальный мост, не сервер")
+
+
+async def check_bridge(client, cfg) -> str:
+    if not str(cfg.get("account_id", "")).strip():
+        raise RuntimeError("укажите ID аккаунта из DeadSouls (GET /accounts)")
+    return f"аккаунт {cfg['account_id']}: проверка пройдёт при первой публикации через мост"
+
+
+PUBLISHERS = {"telegram": telegram, "vk": vk, "youtube": youtube, "tiktok_bridge": tiktok_bridge}
 DELETERS = {"telegram": delete_telegram, "vk": delete_vk, "youtube": delete_youtube}
 VIEWS = {"telegram": views_telegram, "vk": views_vk, "youtube": views_youtube}
-CHECKS = {"telegram": check_telegram, "vk": check_vk, "youtube": check_youtube}
+CHECKS = {"telegram": check_telegram, "vk": check_vk, "youtube": check_youtube, "tiktok_bridge": check_bridge}
 TESTS = {"telegram": test_telegram, "vk": test_vk, "youtube": test_youtube}

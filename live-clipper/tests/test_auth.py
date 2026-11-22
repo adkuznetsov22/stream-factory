@@ -401,3 +401,36 @@ def test_package_zip():
 
 
 test_package_zip()
+
+
+def test_bridge_flow():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"video")
+        cid = a.store.add("buster", 0, 1, 5.0)
+        a.store.update(cid, status="ready", path=str(d / "clip.mp4"), meta={"title": "Т", "description": "О"}, created_at=time.time())
+        t1 = a.store.add_target(kind="tiktok_bridge", name="acc1", config={"account_id": "A1"})
+        t2 = a.store.add_target(kind="tiktok_bridge", name="acc2", config={"account_id": "A2"})
+        for t in (t1, t2):
+            a.store.update_target(t, enabled=1, check_ok=1)
+        assert c.get("/api/bridge/next").status_code == 401, "cookie login must not open the bridge"
+        token = c.post("/api/bridge-token").json()["token"]
+        c.cookies.clear()
+        H = {"Authorization": f"Bearer {token}"}
+        assert c.get("/api/bridge/next", headers={"Authorization": "Bearer nope"}).status_code == 401
+        a.store.add_publication(cid, t1)
+        a.store.add_publication(cid, t2)
+        job = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert job and job["account_id"] == "A1" and job["clip_id"] == cid, job
+        again = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert again is None, again
+        assert c.get(f"/api/bridge/video/{cid}", headers=H).content == b"video"
+        assert c.post(f"/api/bridge/{job['pub_id']}/result", headers=H, json={"ok": True, "url": "u"}).status_code == 200
+        assert c.post(f"/api/bridge/{job['pub_id']}/result", headers=H, json={"ok": True}).status_code == 409
+        assert c.get("/api/bridge/next", headers=H).json()["job"] is None, "a clip posted once must not go to a second account"
+        print("ok: bridge flow, one clip once")
+
+
+test_bridge_flow()

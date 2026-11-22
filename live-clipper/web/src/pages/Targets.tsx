@@ -5,6 +5,7 @@ import PolicyEditor from "./Policy";
 import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Select, Textarea, Toggle, useAction } from "../ui";
 
 const LABEL: Record<string, [string, string]> = {
+  account_id: ["ID аккаунта в DeadSouls", "из GET /accounts локального API DeadSouls; один аккаунт — одна площадка, лимиты у каждой свои"],
   bot_token: ["Токен бота", "@BotFather → /newbot → скопировать токен"], chat_id: ["Канал", "@username канала или числовой id -100…; бот должен быть админом с правом «Публикация сообщений»"],
   access_token: ["Токен VK", "права video, wall, groups, offline; аккаунт — админ сообщества"], group_id: ["ID сообщества", "цифры из адреса club123456"],
   client_id: ["OAuth Client ID", "Google Cloud → APIs & Services → Credentials"], client_secret: ["OAuth Client Secret", ""],
@@ -13,6 +14,7 @@ const LABEL: Record<string, [string, string]> = {
 const HELP: Record<Kind, string> = {
   telegram: "1) Создайте бота в @BotFather. 2) Добавьте его в канал администратором с правом «Публикация сообщений». 3) Вставьте токен и @канал, нажмите «Проверить».",
   vk: "1) Сообщество с включёнными разделами «Видео» и «Клипы». 2) Токен админа сообщества с правами video, wall, groups, offline. 3) ID сообщества — цифры из club123456.",
+  tiktok_bridge: "Публикует локальный мост (bridge/deadsouls_bridge.py на компьютере с DeadSouls), только загрузка роликов. Один клип уходит на один аккаунт один раз. Суточный лимит, паузы и тихие часы задаются у каждого аккаунта отдельно. Прогрев не используется.",
   youtube: "1) Проект в Google Cloud с YouTube Data API v3, экран согласия External, ваша почта в Test users. 2) OAuth-клиент типа Desktop app. 3) Refresh token получите скриптом youtube_token.py (инструкция в docs/TESTING.md). В режиме Testing токен живёт 7 дней. Квота: 100 загрузок в сутки на проект.",
 };
 const hours = Array.from({ length: 24 }, (_, i) => i);
@@ -78,15 +80,15 @@ function TargetCard({ t, fields, meta, onChange }: { t: any; fields: string[]; m
 
 export default function Targets() {
   const { data, reload } = useApi<any>("/api/targets"); const { run } = useAction();
-  const defaults: Record<Kind, any> = { telegram: { daily_limit: 100, min_score: 8, min_interval_min: 5 }, vk: { daily_limit: 50, min_score: 9, min_interval_min: 10 }, youtube: { daily_limit: 6, min_score: 12, min_interval_min: 60 } };
+  const defaults: Record<Kind, any> = { telegram: { daily_limit: 100, min_score: 8, min_interval_min: 5 }, vk: { daily_limit: 50, min_score: 9, min_interval_min: 10 }, youtube: { daily_limit: 6, min_score: 12, min_interval_min: 60 }, tiktok_bridge: { daily_limit: 2, min_score: 12, min_interval_min: 120 } };
   const add = (kind: Kind) => run("add", () => api("/api/targets", { body: { kind, name: KIND_LABEL[kind], mode: "auto", ...defaults[kind], config: {} } })).then(reload);
   return <>
     <PageHeader title="Площадки" hint="Площадка включается только после успешной проверки прав. Одна и та же платформа может быть подключена несколько раз (несколько каналов)."
-      right={<div className="flex gap-2">{(["telegram", "vk", "youtube"] as Kind[]).map((k) => <Button key={k} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>} />
+      right={<div className="flex gap-2"><Button variant="ghost" onClick={async () => { if (!confirm("Создать новый токен моста? Старый перестанет работать.")) return; const r = await api<{ token: string }>("/api/bridge-token", { body: {} }); prompt("Токен моста: показан один раз, скопируйте и положите в CLIPPER_BRIDGE_TOKEN на компьютере с DeadSouls:", r.token); }}>Токен моста</Button>{(["telegram", "vk", "youtube", "tiktok_bridge"] as Kind[]).map((k) => <Button key={k} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>} />
     {data && !data.targets.length && <Card><Empty icon={<Send className="size-8" />} title="Пока нет ни одной площадки">
       Клипы уже собираются и ждут в разделе «Клипы», но публиковать их некуда. Выберите, с чего начать: самый быстрый старт — Telegram (канал и бот за 2 минуты).
-      <div className="mt-4 flex flex-wrap justify-center gap-2">{(["telegram", "vk", "youtube"] as Kind[]).map((k) => <Button key={k} variant={k === "telegram" ? "primary" : "default"} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>
-      <div className="mt-4 space-y-1.5 text-left text-xs">{(["telegram", "vk", "youtube"] as Kind[]).map((k) => <div key={k}><b>{KIND_LABEL[k]}.</b> {HELP[k]}</div>)}</div>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">{(["telegram", "vk", "youtube", "tiktok_bridge"] as Kind[]).map((k) => <Button key={k} variant={k === "telegram" ? "primary" : "default"} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>
+      <div className="mt-4 space-y-1.5 text-left text-xs">{(["telegram", "vk", "youtube", "tiktok_bridge"] as Kind[]).map((k) => <div key={k}><b>{KIND_LABEL[k]}.</b> {HELP[k]}</div>)}</div>
     </Empty></Card>}
     <div className="space-y-5">{data?.targets.map((t: any) => <TargetCard key={t.id + ":" + (t.checked_at ?? 0) + ":" + t.enabled} t={t} fields={data.fields[t.kind]} meta={data.policy} onChange={reload} />)}</div>
   </>;
