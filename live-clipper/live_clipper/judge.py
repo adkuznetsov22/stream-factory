@@ -39,6 +39,7 @@ banners — области с рекламой букмекеров, казин�
  "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 20–45 секунд: сильный пик режь до 25–35, начинай за 1–2 секунды до сути, лишний разгон убирай; короче 15 нельзя
  "overlay": "текст-хук на видео до 40 символов, без кавычек",
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
+ "alt_titles": ["другой заголовок до 80 символов с иным углом (вопрос или недосказанность)", "третий вариант с иным углом (эмоция или цифра)"],
  "description": "1 предложение",
  "safety": {{"категория": {{"level": 0-3, "evidence": "что именно"}}}},
  "banners": ["C2:E3"],
@@ -111,6 +112,8 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     except (TypeError, ValueError):
         out["trim"] = None
     out["banners"] = _boxes(out.get("banners"))
+    alts = out.get("alt_titles")
+    out["alt_titles"] = [str(x).strip()[:100] for x in alts if str(x).strip()][:2] if isinstance(alts, list) else []
     out["model"] = model
     out["cost"] = (body.get("usage") or {}).get("cost")
     return out

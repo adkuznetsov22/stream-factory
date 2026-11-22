@@ -359,6 +359,8 @@ class App:
         if verdict:
             safety = merge_safety(safety, verdict)
             meta = {**meta, **{k: verdict[k] for k in ("overlay", "title", "description") if verdict.get(k)}}
+            if verdict.get("alt_titles"):
+                meta["alt_titles"] = verdict["alt_titles"]
             if verdict.get("trim"):
                 trim = (trim[0] + verdict["trim"]["start"], trim[0] + verdict["trim"]["end"])
                 edit.update(trim_start=round(trim[0], 2), trim_end=round(trim[1], 2), overlay=meta["overlay"])

@@ -13,6 +13,7 @@ type S = {
 export default function Stats() {
   const [days, setDays] = useState("7");
   const { data } = useApi<S>(`/api/stats?days=${days}`);
+  const ins = useApi<{ variants: { key: number; posts: number; avg_views: number }[]; hours: { key: number; posts: number; avg_views: number }[]; samples: number }>("/api/stats/insights");
   const t = data?.totals;
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
   return <>
@@ -35,6 +36,14 @@ export default function Stats() {
           <span className="flex-1 font-medium">{r.name}</span><Badge>{KIND_LABEL[r.kind]}</Badge><span className="w-24 text-right">{r.posts} постов</span>
           <span className="w-28 text-right tabular-nums">{num(r.views)} просм.</span>{r.errors ? <Badge tone="err">{r.errors} ошибок</Badge> : null}</div>)}
           {data && !data.by_target.length && <div className="p-6 text-center text-sm text-muted">Постов ещё не было: подключите площадку и опубликуйте первые клипы.</div>}</div></Card>
+    </div>
+    <div className="mt-5 grid gap-5 lg:grid-cols-2">
+      <Card><CardHeader title="Какой заголовок заходит лучше" hint="Один клип выходит с разными заголовками на разных аккаунтах. «Исходный» — главный вариант, остальные — запасные от судьи. Нужно хотя бы 20–30 постов с просмотрами." />
+        <div className="divide-y divide-line">{ins.data?.variants.map((v) => <div key={v.key} className="flex items-center gap-3 px-4 py-2 text-sm"><span className="flex-1">{v.key === 0 ? "Исходный" : `Вариант ${v.key + 1}`}</span><span className="text-muted">{v.posts} постов</span><span className="w-28 text-right tabular-nums font-semibold">{num(v.avg_views)} просм.</span></div>)}
+          {ins.data && !ins.data.variants.length && <div className="p-6 text-center text-sm text-muted">Пока нет постов с просмотрами. Внесите просмотры в «Публикациях» или подключите площадки.</div>}</div></Card>
+      <Card><CardHeader title="В какие часы лучше выкладывать (МСК)" hint="Средние просмотры по часу выхода. Выводы имеют смысл, когда набралось хотя бы 50 постов." />
+        <div className="divide-y divide-line">{ins.data?.hours.sort((a, b) => b.avg_views - a.avg_views).slice(0, 8).map((h) => <div key={h.key} className="flex items-center gap-3 px-4 py-2 text-sm"><span className="w-16 tabular-nums">{String(h.key).padStart(2, "0")}:00</span><span className="flex-1 text-muted">{h.posts} постов</span><span className="tabular-nums font-semibold">{num(h.avg_views)} просм.</span></div>)}
+          {ins.data && !ins.data.hours.length && <div className="p-6 text-center text-sm text-muted">Пока нет данных.</div>}</div></Card>
     </div>
     <Card className="mt-5"><CardHeader title="Лучшие посты" hint="Топ по просмотрам за период." />
       <div className="divide-y divide-line">{data?.top.map((r) => <div key={r.id} className="flex items-center gap-3 px-4 py-2 text-sm">

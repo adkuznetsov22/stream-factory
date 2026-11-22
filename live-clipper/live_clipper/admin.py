@@ -764,6 +764,23 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(400, str(e)[:300])
         return {"ok": True}
 
+    @api.get("/api/stats/insights")
+    def stats_insights(days: int = 30):
+        """What actually works: views by headline variant and by posting hour (Moscow time)."""
+        since = time.time() - max(1, min(days, 90)) * 86400
+        rows = store.rows("SELECT variant, done_at, views FROM publications WHERE status = 'done' AND views IS NOT NULL AND done_at > ?", since)
+        variants: dict = {}
+        hours: dict = {}
+        for r in rows:
+            v = variants.setdefault(r["variant"] or 0, [0, 0])
+            v[0] += 1
+            v[1] += r["views"]
+            h = hours.setdefault((time.gmtime((r["done_at"] or 0) + 3 * 3600).tm_hour), [0, 0])
+            h[0] += 1
+            h[1] += r["views"]
+        avg = lambda d: [{"key": k, "posts": n, "avg_views": round(v / n)} for k, (n, v) in sorted(d.items())]
+        return {"variants": avg(variants), "hours": avg(hours), "samples": len(rows)}
+
     @api.get("/api/stats")
     def stats(days: int = 7, project: int = 0):
         since = time.time() - max(1, min(days, 90)) * 86400

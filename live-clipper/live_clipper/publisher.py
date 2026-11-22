@@ -185,6 +185,8 @@ class Publisher:
                 continue
             attempts = (self.store.row("SELECT attempts FROM publications WHERE id = ?", pub["id"])["attempts"] or 0) + 1
             self.store.update_publication(pub["id"], status="publishing", attempts=attempts)
+            variant, clip = self.pick_variant(pub["id"], clip)
+            self.store.update_publication(pub["id"], variant=variant)
             post = self.post_for(t, clip)
             prof = self.app.profile(clip["login"])
             tags = list(dict.fromkeys(list(self.app.s.hashtags) + list(prof.get("hashtags") or [])))
@@ -240,6 +242,15 @@ class Publisher:
                 log.exception("publish loop failed")
             await asyncio.sleep(3)
 
+    def pick_variant(self, pub_id: int, clip: dict) -> tuple[int, dict]:
+        """A/B headlines: publications of one clip rotate through the original title and the judge's alternatives."""
+        meta = dict(clip["meta"] or {})
+        titles = [meta.get("title", "")] + [x for x in meta.get("alt_titles") or [] if x]
+        variant = pub_id % len(titles)
+        if variant:
+            meta["title"] = titles[variant]
+        return variant, {**clip, "meta": meta}
+
     def post_for(self, t: dict, clip: dict) -> dict:
         prof = self.app.profile(clip["login"])
         name = prof.get("display_name") or clip["login"]
@@ -252,6 +263,8 @@ class Publisher:
             self.store.update_publication(pub_id, status="publishing")
             if not clip or not clip["path"] or not Path(clip["path"]).exists():
                 raise RuntimeError("файл клипа удалён")
+            variant, clip = self.pick_variant(pub_id, clip)
+            self.store.update_publication(pub_id, variant=variant)
             res = await publish.PUBLISHERS[t["kind"]](self.app.http, t["config"], Path(clip["path"]),
                                                       self.post_for(t, clip))
             self.store.update_publication(pub_id, status="done", url=res.get("url"), remote=res.get("remote"),

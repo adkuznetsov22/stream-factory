@@ -615,3 +615,27 @@ def test_quality_gates():
 
 
 test_quality_gates()
+
+
+def test_ab_variants_and_insights():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        clip = {"meta": {"title": "A", "alt_titles": ["B", "C"]}}
+        got = {a.publisher.pick_variant(i, clip)[1]["meta"]["title"] for i in range(6)}
+        assert got == {"A", "B", "C"}, got
+        assert a.publisher.pick_variant(7, {"meta": {"title": "Only"}})[1]["meta"]["title"] == "Only"
+        t = a.store.add_target(kind="telegram", name="t", config={})
+        noon = time.mktime(time.strptime("2026-11-20 09:00", "%Y-%m-%d %H:%M")) + (time.timezone if False else 0)
+        for variant, views in ((0, 100), (0, 300), (1, 1000)):
+            cid = a.store.add("buster", 0, 1, 5.0)
+            p = a.store.add_publication(cid, t)
+            a.store.update_publication(p, status="done", done_at=time.time() - 3600, views=views, variant=variant)
+        r = c.get("/api/stats/insights").json()
+        by = {v["key"]: v for v in r["variants"]}
+        assert by[0]["avg_views"] == 200 and by[1]["avg_views"] == 1000 and r["samples"] == 3, r
+        print("ok: A/B variants and insights")
+
+
+test_ab_variants_and_insights()
