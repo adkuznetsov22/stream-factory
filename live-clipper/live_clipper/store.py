@@ -48,7 +48,7 @@ COLUMNS = {
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER"},
     "streamers": {"project_id": "INTEGER"},
-    "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0"},
+    "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL"},
 }
 INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_status_created ON clips (status, created_at)",

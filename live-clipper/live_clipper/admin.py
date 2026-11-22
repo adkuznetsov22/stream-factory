@@ -106,7 +106,7 @@ def is_clean(r: dict) -> bool:
 def create_api(app: "App") -> FastAPI:
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.store
-    owner_only = [(re.compile(r"^/api/(users|audit|alerts|bridge-token)"), None), (re.compile(r"^/api/(targets|projects|streamers)"), "write"),
+    owner_only = [(re.compile(r"^/api/(users|audit|alerts|bridge-token|bridge-info|bridge-import)"), None), (re.compile(r"^/api/(targets|projects|streamers)"), "write"),
                   (re.compile(r"^/api/settings"), "write")]
 
     def current_user(request: Request) -> dict | None:
@@ -160,12 +160,88 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(404)
         return FileResponse(c["path"], media_type="video/mp4")
 
+    def kv_get(key: str, default=None):
+        return store.get_settings().get(key, default)
+
+    def kv_set(key: str, value):
+        store.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, store._enc(json.dumps(value)))
+
+    @api.post("/api/bridge/state")
+    def bridge_state(body: dict = Body()):
+        """Heartbeat from the bridge: DeadSouls accounts and health in, pending cancel requests out."""
+        kv_set("_bridge_state", {"ts": time.time(), "accounts": body.get("accounts") or [], "health": body.get("health") or {}})
+        done = {int(i) for i in body.get("cancel_done") or []}
+        pending = [i for i in kv_get("_bridge_cancel", []) if i not in done]
+        for pub_id in done:
+            pub = store.row("SELECT status FROM publications WHERE id = ?", pub_id)
+            if pub and pub["status"] == "publishing":
+                store.update_publication(pub_id, status="error", error="задача отменена в DeadSouls", done_at=time.time())
+        kv_set("_bridge_cancel", pending)
+        jobs = []
+        for pub_id in pending:
+            pub = store.row("SELECT remote FROM publications WHERE id = ?", pub_id)
+            if pub and pub["remote"]:
+                jobs.append({"pub_id": pub_id, "job_id": pub["remote"]})
+        return {"cancel": jobs}
+
+    @api.post("/api/bridge/{pub_id}/progress")
+    def bridge_progress(pub_id: int, body: dict = Body()):
+        if body.get("job_id"):
+            store.update_publication(pub_id, remote=str(body["job_id"]))
+        return {"ok": True}
+
     @api.post("/api/bridge/{pub_id}/result")
     def bridge_result(pub_id: int, body: dict = Body()):
         try:
-            app.publisher.bridge_result(pub_id, bool(body.get("ok")), body.get("url"), body.get("error"))
+            app.publisher.bridge_result(pub_id, bool(body.get("ok")), body.get("url"), body.get("error"),
+                                        bool(body.get("retry")), body.get("job_id"))
         except ValueError as e:
             raise HTTPException(409, str(e))
+        return {"ok": True}
+
+    @api.get("/api/bridge-info")
+    def bridge_info():
+        st = kv_get("_bridge_state") or {}
+        known = {str(t["config"].get("account_id")): t["id"] for t in store.targets() if t["kind"] == "tiktok_bridge"}
+        accounts = [{**a, "target_id": known.get(str(a.get("id")))} for a in st.get("accounts", [])]
+        age = time.time() - st["ts"] if st.get("ts") else None
+        return {"online": age is not None and age < 90, "last_ping": st.get("ts"), "health": st.get("health"), "accounts": accounts}
+
+    @api.post("/api/bridge-import")
+    def bridge_import(body: dict = Body(default={})):
+        """One disabled target per DeadSouls account that does not have one yet, with careful default limits."""
+        st = kv_get("_bridge_state") or {}
+        known = {str(t["config"].get("account_id")) for t in store.targets() if t["kind"] == "tiktok_bridge"}
+        made = 0
+        for a in st.get("accounts", []):
+            if str(a.get("id")) in known:
+                continue
+            tid = store.add_target(kind="tiktok_bridge", name=f"TikTok {a.get('name') or a['id']}", mode="manual", daily_limit=2,
+                                   min_score=12, min_interval_min=120, config={"account_id": str(a["id"])},
+                                   project_id=body.get("project_id") or None)
+            store.update_target(tid, check_ok=1)
+            made += 1
+        return {"created": made}
+
+    @api.post("/api/publications/{pub_id}/schedule")
+    def pub_schedule(pub_id: int, body: dict = Body()):
+        at = body.get("scheduled_at")
+        if at is not None and not (time.time() < float(at) < time.time() + 29 * 86400):
+            raise HTTPException(400, "время публикации: от сейчас до 29 дней вперёд")
+        store.update_publication(pub_id, scheduled_at=float(at) if at else None)
+        return {"ok": True}
+
+    @api.post("/api/publications/{pub_id}/bridge-cancel")
+    def pub_bridge_cancel(pub_id: int):
+        pub = store.row("SELECT status FROM publications WHERE id = ?", pub_id)
+        if not pub:
+            raise HTTPException(404)
+        if pub["status"] == "queued":
+            store.execute("DELETE FROM publications WHERE id = ?", pub_id)
+        elif pub["status"] == "publishing":
+            kv_set("_bridge_cancel", sorted(set(kv_get("_bridge_cancel", [])) | {pub_id}))
+        else:
+            raise HTTPException(409, "эту публикацию уже нельзя отменить")
         return {"ok": True}
 
     @api.get("/healthz")

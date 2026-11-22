@@ -39,6 +39,7 @@ export default function Publications() {
             <td className="text-muted">{ago(p.done_at ?? p.created_at)}</td>
             <td className="tabular-nums">{p.kind === "telegram" ? <span className="text-muted" title="Telegram Bot API не отдаёт просмотры">—</span> : num(p.views)}</td>
             <td className="pr-4 text-right"><div className="flex justify-end gap-1">
+              {p.kind === "tiktok_bridge" && (p.status === "queued" || p.status === "publishing") && <Button size="sm" variant="ghost" loading={busy === `c${p.id}`} onClick={() => run(`c${p.id}`, () => api(`/api/publications/${p.id}/bridge-cancel`, { body: {} }), "Отмена передана мосту").then(() => list.reload())}>отменить</Button>}
               {p.url && <a href={p.url} target="_blank"><Button size="sm" variant="ghost" icon={<ExternalLink className="size-3.5" />}>открыть</Button></a>}
               {p.status === "error" && <Button size="sm" icon={<RotateCcw className="size-3.5" />} loading={busy === `r${p.id}`} onClick={() => run(`r${p.id}`, () => api(`/api/publications/${p.id}/retry`, { body: {} }), "Поставлено на повтор").then(list.reload)}>повторить</Button>}
               {["done", "queued", "error"].includes(p.status) && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} loading={busy === `d${p.id}`}

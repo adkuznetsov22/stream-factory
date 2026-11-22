@@ -20,7 +20,7 @@ CAPTIONS = {
     "telegram": "{title}\n\n{description}\n\n▶️ {link}\n{hashtags}",
     "vk": "{description}\n\nСтрим: {link}\n{hashtags}",
     "youtube": "{description}\n\nСтрим: {link}\n{hashtags} #shorts",
-    "tiktok_bridge": "{title}\n\n{hashtags}",
+    "tiktok_bridge": "{title}\n\n{description}",
 }
 LIMITS = {"telegram": 1024, "vk": 5000, "youtube": 4900, "tiktok_bridge": 2000}
 

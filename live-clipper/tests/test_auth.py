@@ -434,3 +434,56 @@ def test_bridge_flow():
 
 
 test_bridge_flow()
+
+
+def test_bridge_accounts_cancel_schedule_retry():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        token = c.post("/api/bridge-token").json()["token"]
+        owner = dict(c.cookies)
+        H = {"Authorization": f"Bearer {token}"}
+        c.cookies.clear()
+        r = c.post("/api/bridge/state", headers=H, json={"accounts": [{"id": "A1", "name": "one", "status": "ok"}, {"id": "A2", "name": "two"}],
+                                                          "health": {"status": "ok"}}).json()
+        assert r == {"cancel": []}
+        c.cookies.update(owner)
+        info = c.get("/api/bridge-info").json()
+        assert info["online"] and [x["id"] for x in info["accounts"]] == ["A1", "A2"], info
+        assert c.post("/api/bridge-import", json={}).json() == {"created": 2}
+        assert c.post("/api/bridge-import", json={}).json() == {"created": 0}
+        targets = [t for t in a.store.targets() if t["kind"] == "tiktok_bridge"]
+        assert len(targets) == 2 and all(t["daily_limit"] == 2 and not t["enabled"] for t in targets)
+        t1 = targets[0]["id"]
+        a.store.update_target(t1, enabled=1)
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
+        cid = a.store.add("buster", 0, 1, 5.0)
+        a.store.update(cid, status="ready", path=str(d / "clip.mp4"), meta={"title": "Т", "description": "О"}, created_at=time.time())
+        pub = a.store.add_publication(cid, t1)
+        later = time.time() + 7200
+        assert c.post(f"/api/publications/{pub}/schedule", json={"scheduled_at": later}).status_code == 200
+        assert c.post(f"/api/publications/{pub}/schedule", json={"scheduled_at": time.time() + 40 * 86400}).status_code == 400
+        c.cookies.clear()
+        job = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert job["run_at"].endswith("Z") and "#gta6" in job["hashtags"], job
+        c.post(f"/api/bridge/{pub}/progress", headers=H, json={"job_id": "J1"})
+        assert a.store.row("SELECT remote FROM publications WHERE id = ?", pub)["remote"] == "J1"
+        c.cookies.update(owner)
+        assert c.post(f"/api/publications/{pub}/bridge-cancel").status_code == 200
+        c.cookies.clear()
+        cancel = c.post("/api/bridge/state", headers=H, json={"accounts": [], "cancel_done": []}).json()["cancel"]
+        assert cancel == [{"pub_id": pub, "job_id": "J1"}], cancel
+        c.post("/api/bridge/state", headers=H, json={"accounts": [], "cancel_done": [pub]})
+        row = a.store.row("SELECT status FROM publications WHERE id = ?", pub)
+        assert row["status"] == "error"
+        pub2 = a.store.add_publication(a.store.add("buster", 0, 1, 5.0), t1)
+        a.store.update(a.store.row("SELECT clip_id FROM publications WHERE id = ?", pub2)["clip_id"], status="ready", path=str(d / "clip.mp4"), meta={}, created_at=time.time())
+        job2 = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert job2 and job2["pub_id"] == pub2
+        c.post(f"/api/bridge/{pub2}/result", headers=H, json={"ok": False, "retry": True, "error": "HTTP 503"})
+        assert a.store.row("SELECT status FROM publications WHERE id = ?", pub2)["status"] == "queued"
+        print("ok: bridge accounts, import, schedule, cancel, retry")
+
+
+test_bridge_accounts_cancel_schedule_retry()

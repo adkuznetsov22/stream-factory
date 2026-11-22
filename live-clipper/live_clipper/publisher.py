@@ -2,7 +2,7 @@ import asyncio
 import random
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -147,6 +147,14 @@ class Publisher:
                 tasks.append(asyncio.create_task(self._publish(t, pub["id"], pub["clip_id"])))
         return tasks
 
+    def check_bridge_alive(self):
+        """Posts wait for the local bridge: say so when it has been silent for 5 minutes while something is queued."""
+        waiting = self.store.row("SELECT COUNT(*) AS n FROM publications p JOIN targets t ON t.id = p.target_id "
+                                 "WHERE t.kind = 'tiktok_bridge' AND p.status IN ('queued', 'publishing')")["n"]
+        ts = (self.store.get_settings().get("_bridge_state") or {}).get("ts")
+        if waiting and (not ts or time.time() - ts > 300):
+            self.app.monitor.alert("bridge", f"Мост DeadSouls не на связи, в очереди публикаций: {waiting}. Запущен ли мост и открыт ли DeadSouls?")
+
     def bridge_next(self) -> dict | None:
         """Next post for the local DeadSouls bridge: one account, one clip that has never been posted anywhere."""
         if self.app.s.publish_paused:
@@ -170,16 +178,25 @@ class Publisher:
                 continue
             self.store.update_publication(pub["id"], status="publishing")
             post = self.post_for(t, clip)
+            prof = self.app.profile(clip["login"])
+            tags = list(dict.fromkeys(list(self.app.s.hashtags) + list(prof.get("hashtags") or [])))
+            sched = self.store.row("SELECT scheduled_at FROM publications WHERE id = ?", pub["id"])["scheduled_at"]
+            run_at = datetime.fromtimestamp(sched, timezone.utc).isoformat().replace("+00:00", "Z") if sched and sched > time.time() + 60 else None
             return {"pub_id": pub["id"], "clip_id": clip["id"], "target_id": t["id"], "target": t["name"],
                     "account_id": str(t["config"].get("account_id", "")), "caption": post["caption"],
-                    "title": post["title"], "tags": post["tags"]}
+                    "hashtags": " ".join(x if x.startswith("#") else "#" + x for x in tags)[:480],
+                    "title": post["title"], "run_at": run_at}
         return None
 
-    def bridge_result(self, pub_id: int, ok: bool, url: str | None, error: str | None):
+    def bridge_result(self, pub_id: int, ok: bool, url: str | None, error: str | None, retry: bool = False, job_id: str | None = None):
         pub = self.store.row("SELECT * FROM publications WHERE id = ?", pub_id)
         if not pub or pub["status"] != "publishing":
             raise ValueError("публикация не ожидает результата")
-        if ok:
+        if job_id:
+            self.store.update_publication(pub_id, remote=job_id)
+        if retry:
+            self.store.update_publication(pub_id, status="queued", error=(error or "DeadSouls недоступен, повтор позже")[:500])
+        elif ok:
             self.store.update_publication(pub_id, status="done", url=url, done_at=time.time(), error=None)
             self.store.update(pub["clip_id"], status="published")
         else:
@@ -189,9 +206,13 @@ class Publisher:
     async def loop(self):
         for p in self.store.rows("SELECT id FROM publications WHERE status = 'publishing'"):
             self.store.update_publication(p["id"], status="error", error="прервано перезапуском")
+        last_check = 0.0
         while True:
             try:
                 self.tick()
+                if time.time() - last_check > 60:
+                    last_check = time.time()
+                    self.check_bridge_alive()
             except Exception:
                 log.exception("publish loop failed")
             await asyncio.sleep(3)
