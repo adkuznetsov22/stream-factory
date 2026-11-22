@@ -63,7 +63,7 @@ function Trim({ c, value, onChange }: { c: Clip; value: [number, number]; onChan
 
 function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChanged: () => void }) {
   const { data: c, setData, reload } = useApi<Clip>(`/api/clips/${id}`);
-  const { busy, run } = useAction(); const [hd, setHd] = useState(false);
+  const { busy, run } = useAction(); const [hd, setHd] = useState(false); const [scheduleAt, setScheduleAt] = useState("");
   const [tab, setTab] = useState<"post" | "edit" | "why">("post");
   const [meta, setMeta] = useState({ title: "", description: "" });
   const [edit, setEdit] = useState<any>(null);
@@ -81,7 +81,6 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
   });
   if (!c) return <Card className="h-full" />;
   const saveMeta = () => run("meta", () => api<Clip>(`/api/clips/${c.id}`, { method: "PATCH", body: meta }), "Текст сохранён").then((r) => r && setData(r));
-  const [scheduleAt, setScheduleAt] = useState("");
   const publish = () => sel.length && run("pub", async () => {
     await api(`/api/clips/${c.id}`, { method: "PATCH", body: meta });
     const r = await api<Clip>(`/api/clips/${c.id}/publish`, { body: { target_ids: sel } });
