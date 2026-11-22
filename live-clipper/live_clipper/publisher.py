@@ -183,13 +183,15 @@ class Publisher:
             clip = pub and self.store.clip(pub["clip_id"])
             if not clip or not clip["path"] or not Path(clip["path"]).exists():
                 continue
-            self.store.update_publication(pub["id"], status="publishing")
+            attempts = (self.store.row("SELECT attempts FROM publications WHERE id = ?", pub["id"])["attempts"] or 0) + 1
+            self.store.update_publication(pub["id"], status="publishing", attempts=attempts)
             post = self.post_for(t, clip)
             prof = self.app.profile(clip["login"])
             tags = list(dict.fromkeys(list(self.app.s.hashtags) + list(prof.get("hashtags") or [])))
             sched = self.store.row("SELECT scheduled_at FROM publications WHERE id = ?", pub["id"])["scheduled_at"]
             run_at = datetime.fromtimestamp(sched, timezone.utc).isoformat().replace("+00:00", "Z") if sched and sched > time.time() + 60 else None
-            return {"pub_id": pub["id"], "clip_id": clip["id"], "target_id": t["id"], "target": t["name"],
+            return {"pub_id": pub["id"], "attempt": attempts, "device_pool": t["config"].get("device_pool") or None,
+                    "clip_id": clip["id"], "target_id": t["id"], "target": t["name"],
                     "account_id": str(t["config"].get("account_id", "")), "caption": post["caption"],
                     "hashtags": " ".join(x if x.startswith("#") else "#" + x for x in tags)[:480],
                     "title": post["title"], "run_at": run_at}

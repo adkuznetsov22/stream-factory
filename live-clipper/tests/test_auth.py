@@ -554,3 +554,43 @@ def test_manual_views_and_csv():
 
 
 test_manual_views_and_csv()
+
+
+def test_bridge_reconcile_and_attempts():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        token = c.post("/api/bridge-token").json()["token"]
+        owner = dict(c.cookies)
+        H = {"Authorization": f"Bearer {token}"}
+        c.cookies.clear()
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A1", "device_pool": ["dev1"]})
+        a.store.update_target(t, enabled=1, check_ok=1)
+
+        def queue_clip():
+            cid = a.store.add("buster", 0, 1, 5.0)
+            a.store.update(cid, status="ready", path=str(d / "clip.mp4"), meta={}, created_at=time.time())
+            return a.store.add_publication(cid, t)
+
+        pub = queue_clip()
+        job = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert job["attempt"] == 1 and job["device_pool"] == ["dev1"], job
+        c.post(f"/api/bridge/{pub}/result", headers=H, json={"ok": False, "retry": True, "error": "HTTP 503"})
+        job2 = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert job2["attempt"] == 2, job2
+        c.post(f"/api/bridge/{pub}/progress", headers=H, json={"job_id": "J9"})
+        c.post("/api/bridge/state", headers=H, json={"accounts": [], "jobs": [{"id": "J9", "status": "done"}]})
+        assert a.store.row("SELECT status FROM publications WHERE id = ?", pub)["status"] == "done"
+        pub2 = queue_clip()
+        job3 = c.get("/api/bridge/next", headers=H).json()["job"]
+        c.post(f"/api/bridge/{pub2}/progress", headers=H, json={"job_id": "J10"})
+        c.post("/api/bridge/state", headers=H, json={"accounts": [], "jobs": [{"id": "J10", "status": "failed", "errorCode": "start_failed"}]})
+        row = a.store.row("SELECT status, error FROM publications WHERE id = ?", pub2)
+        assert row["status"] == "error" and "start_failed" in row["error"], row
+        assert a.store.target(t)["error_streak"] == 1
+        print("ok: reconcile stuck jobs, attempts, device pool")
+
+
+test_bridge_reconcile_and_attempts()

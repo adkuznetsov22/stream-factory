@@ -51,11 +51,31 @@ def deadsouls(method: str, path: str, *, body: bytes | None = None, content_type
 
 
 def upload_video(path: Path) -> str:
+    """Stream the multipart body: even a 512 MiB video never sits in memory."""
     boundary = "lc-" + secrets.token_hex(16)
     head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload.mp4\"\r\n"
             "Content-Type: video/mp4\r\n\r\n").encode()
-    body = head + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-    return deadsouls("POST", "/videos", body=body, content_type=f"multipart/form-data; boundary={boundary}")["videoId"]
+    tail = f"\r\n--{boundary}--\r\n".encode()
+    conn = http.client.HTTPConnection("127.0.0.1", 3311, timeout=300)
+    try:
+        conn.putrequest("POST", "/v1/videos")
+        conn.putheader("Authorization", f"Bearer {DS_KEY}")
+        conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        conn.putheader("Content-Length", str(len(head) + path.stat().st_size + len(tail)))
+        conn.endheaders()
+        conn.send(head)
+        with path.open("rb") as f:
+            while chunk := f.read(1024 * 1024):
+                conn.send(chunk)
+        conn.send(tail)
+        r = conn.getresponse()
+        data = json.loads(r.read() or b"{}")
+        if r.status >= 400:
+            err = data.get("error", {}) if isinstance(data, dict) else {}
+            raise RuntimeError(f"DeadSouls HTTP {r.status}: {err.get('code', 'error')}: {err.get('message', data)}")
+        return data["videoId"]
+    finally:
+        conn.close()
 
 
 RETRYABLE = ("HTTP 503", "HTTP 403", "Connection refused", "timed out")
@@ -69,11 +89,13 @@ def run_job(job: dict) -> dict:
             video.write_bytes(r.read())
         video_id = upload_video(video)
     spec = {"type": "upload", "videoId": video_id, "accountIds": [job["account_id"]], "caption": job["caption"][:2200]}
+    if job.get("device_pool"):
+        spec["devicePool"] = job["device_pool"]
     if job.get("hashtags"):
         spec["hashtags"] = job["hashtags"]
     if job.get("run_at"):
         spec["runAt"] = job["run_at"]
-    created = deadsouls("POST", "/jobs", idem=f"lc-{job['pub_id']}", content_type="application/json", body=json.dumps(spec).encode())
+    created = deadsouls("POST", "/jobs", idem=f"lc-{job['pub_id']}-{job.get('attempt', 1)}", content_type="application/json", body=json.dumps(spec).encode())
     panel("POST", f"/api/bridge/{job['pub_id']}/progress", {"job_id": created["id"]})
     deadline = time.time() + JOB_TIMEOUT_SEC + (30 * 86400 if job.get("run_at") else 0)
     while time.time() < deadline:
@@ -93,9 +115,11 @@ def heartbeat(cancel_done: list[int]) -> list[dict]:
         accounts = deadsouls("GET", "/accounts")
         accounts = accounts.get("accounts", accounts) if isinstance(accounts, dict) else accounts
         health = deadsouls("GET", "/health")
+        jobs = (deadsouls("GET", "/jobs") or {}).get("jobs", [])
     except Exception as e:
-        accounts, health = [], {"error": str(e)[:200]}
-    return panel("POST", "/api/bridge/state", {"accounts": accounts, "health": health, "cancel_done": cancel_done}).get("cancel", [])
+        accounts, health, jobs = [], {"error": str(e)[:200]}, []
+    slim = [{"id": j.get("id"), "status": j.get("status"), "errorCode": j.get("errorCode"), "error": j.get("error")} for j in jobs]
+    return panel("POST", "/api/bridge/state", {"accounts": accounts, "health": health, "jobs": slim, "cancel_done": cancel_done}).get("cancel", [])
 
 
 def main() -> int:

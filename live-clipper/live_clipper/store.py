@@ -49,7 +49,7 @@ COLUMNS = {
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0"},
     "streamers": {"project_id": "INTEGER"},
-    "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL"},
+    "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_status_created ON clips (status, created_at)",

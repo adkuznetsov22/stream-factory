@@ -170,6 +170,22 @@ def create_api(app: "App") -> FastAPI:
     def bridge_state(body: dict = Body()):
         """Heartbeat from the bridge: DeadSouls accounts and health in, pending cancel requests out."""
         kv_set("_bridge_state", {"ts": time.time(), "accounts": body.get("accounts") or [], "health": body.get("health") or {}})
+        # Reconcile publications whose bridge died mid-job: DeadSouls' own job list is the source of truth.
+        for job in body.get("jobs") or []:
+            if not job.get("id") or job.get("status") not in ("done", "failed", "cancelled"):
+                continue
+            pub = store.row("SELECT * FROM publications WHERE remote = ? AND status = 'publishing'", json.dumps(str(job["id"])))
+            if not pub:
+                continue
+            if job["status"] == "done":
+                store.update_publication(pub["id"], status="done", done_at=time.time(), error=None)
+                store.update(pub["clip_id"], status="published")
+                app.publisher.note_outcome(pub["target_id"], True)
+            else:
+                err = "отменена в DeadSouls" if job["status"] == "cancelled" else f"{job.get('errorCode') or ''} {job.get('error') or 'ошибка'}"
+                store.update_publication(pub["id"], status="error", error=err[:500], done_at=time.time())
+                if job["status"] == "failed":
+                    app.publisher.note_outcome(pub["target_id"], False, err)
         done = {int(i) for i in body.get("cancel_done") or []}
         pending = [i for i in kv_get("_bridge_cancel", []) if i not in done]
         for pub_id in done:
