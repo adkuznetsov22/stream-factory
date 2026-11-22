@@ -110,7 +110,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
     {c.status === "error" && <div className="border-b border-err/30 bg-err/10 px-4 py-2 text-sm text-err">{c.error}</div>}
     <div className="grid gap-5 p-4 lg:grid-cols-[300px_1fr]">
       <div>
-        {c.has_file && !rendering ? <><video key={c.version + (hd ? "hd" : "lo")} src={`/media/${c.id}/${hd || !c.has_preview ? "clip" : "preview"}.mp4?v=${c.version}`} controls preload="metadata" playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
+        {c.has_file && !rendering ? <><video key={c.version + (hd ? "hd" : "lo")} poster={`/media/${c.id}/thumb.jpg?v=${c.version}`} src={`/media/${c.id}/${hd || !c.has_preview ? "clip" : "preview"}.mp4?v=${c.version}`} controls preload={hd ? "metadata" : "auto"} playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
           {c.has_preview && <button className="mt-1 text-[11px] text-muted underline" onClick={() => setHd(!hd)}>{hd ? "лёгкое превью (быстрее)" : "полное качество (тяжелее)"}</button>}</>
           : <div className="grid aspect-[9/16] w-full place-items-center rounded-lg bg-black text-sm text-muted">{rendering ? <span className="flex items-center gap-2"><RefreshCw className="size-4 animate-spin" />собирается…</span> : "файл удалён по сроку хранения"}</div>}
       </div>

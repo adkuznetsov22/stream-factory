@@ -231,7 +231,7 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         gh = s.gameplay_height
         chain = (
             f"{pre}split=2[a][b];"
-            f"[a]scale=-2:480,crop=270:480,boxblur=10:1,scale={W}:{H},eq=brightness=-0.12[bg];"
+            f"[a]scale=-2:480,crop=270:480,boxblur=10:1,scale={W}:{H},eq=brightness=0.04:gamma=1.3:saturation=1.45[bg];"
             f"[b]scale=-2:{gh},crop={W}:{gh},zoompan=z='1+0.09*on/{int(dur * fps)}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{gh}:fps={fps}"
             f"[fg];[bg][fg]overlay=0:(H-h)/2[base];"
         )

@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # Render
     layout: str = "blur"  # blur | facecam
     facecam: dict[str, list[float]] = {}  # login -> [x, y, w, h] as fractions of the source frame
-    gameplay_height: int = 810
+    gameplay_height: int = 900
     video_encoder: str = "libx264"  # libx264 | h264_nvenc
     output_fps: int = 30
     render_concurrency: int = 2
