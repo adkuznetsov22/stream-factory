@@ -10,7 +10,9 @@ export default function Publications() {
   const [target, setTarget] = useState(0); const [status, setStatus] = useState("");
   const targets = useApi<{ targets: any[] }>("/api/targets");
   const list = useApi<any[]>(`/api/publications?target_id=${target}&status_=${status}`);
+  const [importOpen, setImportOpen] = useState(false); const [csv, setCsv] = useState(""); const [importResult, setImportResult] = useState<any>(null);
   const { busy, run } = useAction();
+  const importCsv = async () => { try { const r = await api<any>("/api/publications/import-views", { body: { csv } }); setImportResult(r); list.reload(); } catch (e) { setImportResult({ error: (e as Error).message }); } };
   const STATE: Record<string, [string, Tone]> = { ready: ["готова к посту", "ok"], publishing: ["идёт загрузка", "info"], manual: ["ждёт ручной отправки", "muted"], waiting: ["ждёт подходящий клип", "warn"],
     interval: ["пауза между постами", "warn"], limit: ["дневной лимит", "warn"], quiet: ["тихие часы", "muted"], paused: ["вся публикация на паузе", "warn"], off: ["выключена", "muted"] };
   const when = (at: number | null) => at ? new Date(at * 1000).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : null;
@@ -22,7 +24,7 @@ export default function Publications() {
           {t.plan.at && t.plan.at > Date.now() / 1000 + 30 ? <span className="tabular-nums">следующий пост в {when(t.plan.at)}</span> : null}
           <span className="text-muted">сегодня {t.plan.today} из {t.daily_limit}</span></div>; })}</div></Card>}
     <PageHeader title="Публикации" hint="Каждый пост на каждой площадке: статус, ссылка, просмотры. Просмотры обновляются раз в 15 минут для VK и YouTube; Telegram Bot API просмотры не отдаёт."
-      right={<div className="flex gap-2">
+      right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setImportOpen(true)}>Импорт просмотров (CSV)</Button>
         <Select className="w-44" value={target} onChange={(e) => setTarget(+e.target.value)}><option value={0}>все площадки</option>{targets.data?.targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>
         <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">все статусы</option>{Object.entries(ST).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</Select>
       </div>} />
@@ -37,7 +39,10 @@ export default function Publications() {
             <td>{p.target_name ?? "удалена"} {p.kind && <Badge>{KIND_LABEL[p.kind as Kind]}</Badge>}</td>
             <td><Badge tone={ST[p.status]?.[1]}>{ST[p.status]?.[0] ?? p.status}</Badge>{p.error && <div className="mt-1 max-w-xs truncate text-xs text-err" title={p.error}>{p.error}</div>}</td>
             <td className="text-muted">{ago(p.done_at ?? p.created_at)}</td>
-            <td className="tabular-nums">{p.kind === "telegram" ? <span className="text-muted" title="Telegram Bot API не отдаёт просмотры">—</span> : num(p.views)}</td>
+            <td className="tabular-nums">{p.kind === "telegram" ? <span className="text-muted" title="Telegram Bot API не отдаёт просмотры">—</span>
+              : p.status === "done" ? <input defaultValue={p.views ?? ""} placeholder="0" title="Просмотры: впишите число и нажмите вне поля"
+                className="w-24 rounded-lg border border-line bg-bg px-2 py-1 text-right text-xs" onBlur={(e) => { const v = parseInt(e.target.value, 10); if (v >= 0 && v !== p.views) run(`v${p.id}`, () => api(`/api/publications/${p.id}`, { method: "PATCH", body: { views: v } }), "Просмотры сохранены").then(list.reload); }} />
+              : num(p.views)}</td>
             <td className="pr-4 text-right"><div className="flex justify-end gap-1">
               {p.kind === "tiktok_bridge" && (p.status === "queued" || p.status === "publishing") && <Button size="sm" variant="ghost" loading={busy === `c${p.id}`} onClick={() => run(`c${p.id}`, () => api(`/api/publications/${p.id}/bridge-cancel`, { body: {} }), "Отмена передана мосту").then(() => list.reload())}>отменить</Button>}
               {p.url && <a href={p.url} target="_blank"><Button size="sm" variant="ghost" icon={<ExternalLink className="size-3.5" />}>открыть</Button></a>}
@@ -46,5 +51,15 @@ export default function Publications() {
                 onClick={() => confirm(p.status === "done" ? "Удалить пост с площадки?" : "Убрать из очереди?") && run(`d${p.id}`, () => api(`/api/publications/${p.id}`, { method: "DELETE" }), "Готово").then(list.reload)} />}
             </div></td></tr>)}</tbody></table>}
     </Card>
+    {importOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onClick={() => setImportOpen(false)}>
+      <div className="w-full max-w-lg rounded-xl border border-line bg-panel p-5" onClick={(e) => e.stopPropagation()}>
+        <h3 className="mb-2 font-semibold">Импорт просмотров из CSV</h3>
+        <p className="mb-3 text-xs text-muted">Одна строка на ролик: <code>ID публикации, просмотры</code> или <code>ссылка на пост, просмотры</code>. ID публикации виден в адресе API, ссылку можно вписать у поста. Подходит для выгрузки из DeadSouls или таблицы.</p>
+        <textarea className="mb-3 h-40 w-full rounded-lg border border-line bg-bg p-3 font-mono text-xs" placeholder={"12,1540\nhttps://www.tiktok.com/@acc/video/123,890"} value={csv} onChange={(e) => setCsv(e.target.value)} />
+        {importResult && <div className="mb-3 rounded-lg bg-panel2 p-3 text-xs">{importResult.error ? <span className="text-err">{importResult.error}</span>
+          : <>Обновлено: {importResult.updated}{importResult.not_found?.length ? <span className="text-warn"> · не найдено: {importResult.not_found.join(", ")}</span> : null}</>}</div>}
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setImportOpen(false)}>Закрыть</Button><Button variant="primary" disabled={!csv.trim()} onClick={importCsv}>Импортировать</Button></div>
+      </div>
+    </div>}
   </>;
 }

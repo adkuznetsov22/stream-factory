@@ -256,6 +256,42 @@ def create_api(app: "App") -> FastAPI:
             made += 1
         return {"created": made}
 
+    @api.patch("/api/publications/{pub_id}")
+    def pub_manual_update(pub_id: int, body: dict = Body()):
+        """Manual stats entry (TikTok has no stats in the DeadSouls API): views and the real post URL."""
+        pub = store.row("SELECT id FROM publications WHERE id = ?", pub_id)
+        if not pub:
+            raise HTTPException(404)
+        fields = {}
+        if body.get("views") is not None:
+            fields["views"] = max(0, int(body["views"]))
+            fields["views_at"] = time.time()
+        if body.get("url") is not None:
+            fields["url"] = str(body["url"])[:500] or None
+        if not fields:
+            raise HTTPException(400, "нужно views или url")
+        store.update_publication(pub_id, **fields)
+        return {"ok": True}
+
+    @api.post("/api/publications/import-views")
+    def import_views(body: dict = Body()):
+        """CSV with views: 'pub_id,views' or 'url,views' (one per line, header allowed)."""
+        import csv
+        import io
+
+        updated, not_found = 0, []
+        for row in csv.reader(io.StringIO(body.get("csv") or "")):
+            if len(row) < 2 or not row[1].strip().isdigit():
+                continue
+            key, views = row[0].strip(), int(row[1])
+            pub = store.row("SELECT id FROM publications WHERE id = ?", int(key)) if key.isdigit() else                 store.row("SELECT id FROM publications WHERE url = ? ORDER BY id DESC LIMIT 1", key)
+            if not pub:
+                not_found.append(key)
+                continue
+            store.update_publication(pub["id"], views=views, views_at=time.time())
+            updated += 1
+        return {"updated": updated, "not_found": not_found[:50]}
+
     @api.post("/api/publications/{pub_id}/schedule")
     def pub_schedule(pub_id: int, body: dict = Body()):
         at = body.get("scheduled_at")

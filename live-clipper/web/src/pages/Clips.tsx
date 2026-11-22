@@ -81,7 +81,17 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
   });
   if (!c) return <Card className="h-full" />;
   const saveMeta = () => run("meta", () => api<Clip>(`/api/clips/${c.id}`, { method: "PATCH", body: meta }), "Текст сохранён").then((r) => r && setData(r));
-  const publish = () => sel.length && run("pub", async () => { await api(`/api/clips/${c.id}`, { method: "PATCH", body: meta }); return api<Clip>(`/api/clips/${c.id}/publish`, { body: { target_ids: sel } }); }, "Поставлено в очередь публикации").then((r) => { if (r) { setData(r); onChanged(); } });
+  const [scheduleAt, setScheduleAt] = useState("");
+  const publish = () => sel.length && run("pub", async () => {
+    await api(`/api/clips/${c.id}`, { method: "PATCH", body: meta });
+    const r = await api<Clip>(`/api/clips/${c.id}/publish`, { body: { target_ids: sel } });
+    if (scheduleAt) {
+      const at = new Date(scheduleAt).getTime() / 1000;
+      for (const p of r.publications.filter((p) => sel.includes(p.target_id) && p.status === "queued"))
+        await api(`/api/publications/${p.id}/schedule`, { body: { scheduled_at: at } });
+    }
+    return r;
+  }, scheduleAt ? "Поставлено в очередь на выбранное время" : "Поставлено в очередь публикации").then((r) => { if (r) { setData(r); onChanged(); } });
   const reject = () => run("rej", () => api(`/api/clips/${c.id}/reject`, { body: {} }), "Отклонён").then(() => { reload(); onChanged(); });
   const render = () => run("render", () => api<Clip>(`/api/clips/${c.id}/render`, { body: { ...edit, subs } }), "Пересобираю клип").then((r) => { if (r) { setData(r); onChanged(); } });
   const pubFor = (tid: number) => c.publications.find((p) => p.target_id === tid);
@@ -128,6 +138,8 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
                 </div>; })}</div>}
           </div>
           <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+            <label className="flex items-center gap-1.5 text-[11px] text-muted" title="Оставьте пустым, чтобы опубликовать как можно скорее. Работает для TikTok через DeadSouls (до 29 дней).">время
+              <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="h-9 rounded-lg border border-line bg-bg px-2 text-xs" /></label>
             <Button variant="primary" icon={<Send className="size-4" />} disabled={!c.has_file || !sel.length || rendering} loading={busy === "pub"} onClick={publish}>Опубликовать <kbd className="ml-1 text-[10px] opacity-70">P</kbd></Button>
             <a href={`/api/clips/${c.id}/package`} download title="Видео и готовый текст одним файлом для ручной публикации в TikTok и Instagram"><Button icon={<Download className="size-4" />} disabled={!c.has_file}>Пакет для TikTok / Reels</Button></a>
             {c.status !== "rejected" ? <Button variant="danger" icon={<X className="size-4" />} loading={busy === "rej"} onClick={reject}>Отклонить <kbd className="ml-1 text-[10px] opacity-70">R</kbd></Button>

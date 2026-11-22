@@ -529,3 +529,28 @@ def test_account_states_and_autopause():
 
 
 test_account_states_and_autopause()
+
+
+def test_manual_views_and_csv():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A"})
+        cid = a.store.add("buster", 0, 1, 5.0)
+        p1 = a.store.add_publication(cid, t)
+        a.store.update_publication(p1, status="done", url="https://tiktok.com/x")
+        assert c.patch(f"/api/publications/{p1}", json={"views": 1500}).status_code == 200
+        assert a.store.row("SELECT views FROM publications WHERE id = ?", p1)["views"] == 1500
+        assert c.patch("/api/publications/9999", json={"views": 1}).status_code == 404
+        assert c.patch(f"/api/publications/{p1}", json={}).status_code == 400
+        cid2 = a.store.add("buster", 0, 1, 5.0)
+        p2 = a.store.add_publication(cid2, t)
+        a.store.update_publication(p2, status="done", url="https://tiktok.com/y")
+        r = c.post("/api/publications/import-views", json={"csv": f"{p1},2000\nhttps://tiktok.com/y,777\nunknown,5"}).json()
+        assert r["updated"] == 2 and r["not_found"] == ["unknown"], r
+        assert a.store.row("SELECT views FROM publications WHERE id = ?", p1)["views"] == 2000
+        assert a.store.row("SELECT views FROM publications WHERE id = ?", p2)["views"] == 777
+        print("ok: manual views, csv import")
+
+
+test_manual_views_and_csv()
