@@ -1013,7 +1013,20 @@ def create_api(app: "App") -> FastAPI:
             res = {"ok": False, "message": "не заполнено: " + ", ".join(missing)}
         else:
             try:
-                res = {"ok": True, "message": await CHECKS[t["kind"]](app.http, t["config"])}
+                msg = await CHECKS[t["kind"]](app.http, t["config"])
+                if t["kind"] == "tiktok_bridge":
+                    known = (kv_get("_bridge_state") or {}).get("accounts") or []
+                    ids = {str(a.get("id")): a for a in known}
+                    acc_id = str(t["config"].get("account_id", "")).strip()
+                    if known and acc_id not in ids:
+                        by_name = [a for a in known if str(a.get("name")) == acc_id]
+                        hint = f" Это имя аккаунта, нужен его ID: {by_name[0]['id']}." if by_name else ""
+                        raise RuntimeError(f"ID {acc_id!r} нет среди аккаунтов DeadSouls.{hint} Возьмите ID из карточки «Аккаунты DeadSouls» "
+                                           "или нажмите «Добавить все как площадки».")
+                    if known:
+                        a = ids[acc_id]
+                        msg = f"аккаунт {a.get('name') or acc_id} найден в DeadSouls, статус: {a.get('status') or 'не указан'}"
+                res = {"ok": True, "message": msg}
             except Exception as e:
                 res = {"ok": False, "message": str(e)[:300]}
         store.update_target(t["id"], check_ok=int(res["ok"]), check_message=res["message"], checked_at=time.time())

@@ -639,3 +639,26 @@ def test_ab_variants_and_insights():
 
 
 test_ab_variants_and_insights()
+
+
+def test_bridge_target_check_validates_account_id():
+    import json
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        token = c.post("/api/bridge-token").json()["token"]
+        owner = dict(c.cookies)
+        c.cookies.clear()
+        c.post("/api/bridge/state", headers={"Authorization": f"Bearer {token}"},
+               json={"accounts": [{"id": "uuid-1", "name": "kifufoni", "status": "offline"}]})
+        c.cookies.update(owner)
+        bad = a.store.add_target(kind="tiktok_bridge", name="x", config={"account_id": "kifufoni"})
+        good = a.store.add_target(kind="tiktok_bridge", name="y", config={"account_id": "uuid-1"})
+        r = c.post(f"/api/targets/{bad}/check").json()
+        assert not r["ok"] and "uuid-1" in r["message"], r
+        r = c.post(f"/api/targets/{good}/check").json()
+        assert r["ok"] and "kifufoni" in r["message"], r
+        print("ok: bridge target id validation")
+
+
+test_bridge_target_check_validates_account_id()
