@@ -5,22 +5,32 @@ import { Activity, BarChart3, Brain as BrainIcon, Clapperboard, Gauge, HeartPuls
 import "./index.css";
 import { api, getProject, prefetch, useApi, onUnauthorized, scopeStatus, setProject, useStatus, type Status } from "./api";
 import { Button, Card, Dot, Input, Select, ToastProvider, cx, useAction } from "./ui";
-const Overview = lazy(() => import("./pages/Overview"));
-const Live = lazy(() => import("./pages/Live"));
-const Clips = lazy(() => import("./pages/Clips"));
-const Publications = lazy(() => import("./pages/Publications"));
-const Targets = lazy(() => import("./pages/Targets"));
-const Streamers = lazy(() => import("./pages/Streamers"));
-const SettingsPage = lazy(() => import("./pages/Settings"));
-const Health = lazy(() => import("./pages/Health"));
-const Brain = lazy(() => import("./pages/Brain"));
-const Projects = lazy(() => import("./pages/Projects"));
-const Team = lazy(() => import("./pages/Team"));
-const Stats = lazy(() => import("./pages/Stats"));
-const Accounts = lazy(() => import("./pages/Accounts"));
+const Overview = lazyPage(() => import("./pages/Overview"));
+const Live = lazyPage(() => import("./pages/Live"));
+const Clips = lazyPage(() => import("./pages/Clips"));
+const Publications = lazyPage(() => import("./pages/Publications"));
+const Targets = lazyPage(() => import("./pages/Targets"));
+const Streamers = lazyPage(() => import("./pages/Streamers"));
+const SettingsPage = lazyPage(() => import("./pages/Settings"));
+const Health = lazyPage(() => import("./pages/Health"));
+const Brain = lazyPage(() => import("./pages/Brain"));
+const Projects = lazyPage(() => import("./pages/Projects"));
+const Team = lazyPage(() => import("./pages/Team"));
+const Stats = lazyPage(() => import("./pages/Stats"));
+const Accounts = lazyPage(() => import("./pages/Accounts"));
 
 const StatusCtx = createContext<Status | null>(null);
 export const useLive = () => useContext(StatusCtx);
+
+/** After a deploy the open tab still points at old chunk files: reload once to pick up the new build instead of a dead page. */
+function lazyPage<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return lazy(() => load().catch((e) => {
+    if (!sessionStorage.getItem("lc_reloaded")) { sessionStorage.setItem("lc_reloaded", "1"); location.reload(); return new Promise<never>(() => {}); }
+    throw e;
+  }));
+}
+window.addEventListener("vite:preloadError", () => { if (!sessionStorage.getItem("lc_reloaded")) { sessionStorage.setItem("lc_reloaded", "1"); location.reload(); } });
+setTimeout(() => sessionStorage.removeItem("lc_reloaded"), 15000);
 
 const PREFETCH: Record<string, string[]> = {
   "/clips": ["/api/clips?view=review&login=&sort=new&min_score=0&limit=80&q=&clean=0", "/api/targets"], "/stats": ["/api/stats?days=7"],

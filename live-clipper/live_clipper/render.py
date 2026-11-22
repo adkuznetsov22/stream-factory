@@ -232,8 +232,8 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         chain = (
             f"{pre}split=2[a][b];"
             f"[a]scale=-2:480,crop=270:480,boxblur=10:1,scale={W}:{H},eq=brightness=-0.12[bg];"
-            f"[b]scale=-2:{gh},crop={W}:{gh},scale=w='{W}*(1+0.09*t/{dur:.2f})':h='{gh}*(1+0.09*t/{dur:.2f})':eval=frame,"
-            f"crop={W}:{gh}[fg];[bg][fg]overlay=0:(H-h)/2[base];"
+            f"[b]scale=-2:{gh},crop={W}:{gh},zoompan=z='1+0.09*on/{int(dur * fps)}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{gh}:fps={fps}"
+            f"[fg];[bg][fg]overlay=0:(H-h)/2[base];"
         )
         title_y, sub_margin = max((H - gh) // 2 - 330, 60), (H - gh) // 2 + gh + 40
     font, family = resolve_font(s.font_file)
