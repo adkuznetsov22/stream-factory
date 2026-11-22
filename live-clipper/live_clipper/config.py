@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     max_targets_per_clip: int = 3
     review_ttl_min: float = 120
     auto_skip_virality: float = 40
+    process_min_score: float = 8.0
+    min_speech_words: int = 6
+    min_hook: float = 5.0
     cold_open: bool = True
     sfx: bool = True
     max_render_queue_sec: float = 240
@@ -114,7 +117,7 @@ EDITABLE = [
     "max_streams", "trigger_score", "cooldown", "warmup_seconds", "reaction_delay", "clip_before", "clip_after",
     "layout", "subtitles", "mask_subtitles", "hashtags", "openrouter_api_key", "openrouter_model", "judge_model", "openai_api_key", "openai_judge_model", "model_trigger", "train_hours", "publish_paused",
     "max_publish_age_min", "retention_hours", "retention_published_hours", "retention_source_hours", "alerts_chat_id",
-    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "cold_open", "sfx",
+    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx",
 ]
 SECRET_FIELDS = {"openai_api_key", "openrouter_api_key", "bot_token", "access_token", "client_secret", "refresh_token"}
 

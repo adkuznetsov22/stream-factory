@@ -290,6 +290,10 @@ class App:
                 self.store.update(clip_id, status="expired", error="момент устарел в очереди рендера, клип не собирался")
                 log.info("клип #%d пропущен: ждал рендер %.0f с", clip_id, time.time() - queued_at)
                 continue
+            row = self.store.clip(clip_id)
+            if kind == "new" and row and not row["manual"] and (row["source"] or "detector") == "detector" and row["score"] < self.s.process_min_score:
+                self.store.update(clip_id, status="expired", error=f"слабый сигнал детектора: {row['score']:.1f} ниже {self.s.process_min_score:.1f}")
+                continue
             self.rendering.add(clip_id)
             self.store.update(clip_id, status="rendering")
             try:
@@ -333,6 +337,11 @@ class App:
         lines = await self.transcriber.lines(src, *trim) if self.s.subtitles else []
         transcript = " ".join(ln["text"] for ln in lines)
         t["transcribed"] = time.time()
+        row = self.store.clip(clip_id)
+        if (self.s.subtitles and not row["manual"] and (row["source"] or "detector") != "crowd"
+                and len(transcript.split()) < self.s.min_speech_words):
+            self.store.update(clip_id, status="expired", error=f"почти без речи ({len(transcript.split())} слов): не интересно без комментариев")
+            return
         st = ch.stream
         meta = await make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat)
         edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": meta["overlay"],
@@ -353,11 +362,16 @@ class App:
             if verdict.get("trim"):
                 trim = (trim[0] + verdict["trim"]["start"], trim[0] + verdict["trim"]["end"])
                 edit.update(trim_start=round(trim[0], 2), trim_end=round(trim[1], 2), overlay=meta["overlay"])
-            if verdict.get("banners"):
-                edit["blur"] = verdict["banners"]
+            banners = self.real_banners(m.login, verdict.get("banners") or [])
+            if banners:
+                edit["blur"] = banners
         edit["mute"] = [[ln["start"] - 0.15, ln["end"] + 0.15] for ln in lines if PROFANITY.search(ln["text"])]
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
+        skip = None if row["manual"] else self.skip_reason(verdict)
+        if skip:
+            self.store.update(clip_id, status="expired", error=skip, title=meta["title"], meta=meta, transcript=transcript, updated_at=time.time())
+            return
         video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
         t["rendered"] = time.time()
         if edit.get("blur"):
@@ -386,6 +400,35 @@ class App:
                              clip_dir)
         except Exception:
             log.warning("не удалось сделать превью исходника %s", clip_dir.name)
+
+    def skip_reason(self, verdict: dict | None) -> str | None:
+        """Weak or unsafe clips are dropped before the expensive render."""
+        if not verdict:
+            return None
+        v, hook = verdict.get("virality"), verdict.get("hook")
+        if v is not None and v < self.s.auto_skip_virality:
+            return f"слабый клип: оценка судьи {v:.0f} ниже порога {self.s.auto_skip_virality:.0f}"
+        if hook is not None and hook < self.s.min_hook:
+            return f"слабый хук: {hook:.0f} из 10, начало не цепляет"
+        for cat, item in (verdict.get("safety") or {}).items():
+            if cat in ("sexual", "minors", "hate", "violence_real") and (item or {}).get("level", 0) >= 3:
+                return f"небезопасно для площадок: {cat}"
+        return None
+
+    def real_banners(self, login: str, boxes: list) -> list:
+        """A region that the judge flags in half of a streamer's clips is their permanent overlay (chat, alerts), not an ad."""
+        if not boxes:
+            return []
+        key = lambda b: tuple(round(float(v) / 0.05) for v in b)
+        past = [(r["judge"] or {}).get("banners") or [] for r in self.store.rows(
+            "SELECT judge FROM clips WHERE login = ? AND judge IS NOT NULL ORDER BY id DESC LIMIT 40", login)]
+        if len(past) < 10:
+            return boxes
+        counts: dict = {}
+        for banners in past:
+            for k in {key(b) for b in banners}:
+                counts[k] = counts.get(k, 0) + 1
+        return [b for b in boxes if counts.get(key(b), 0) / len(past) < 0.5]
 
     async def process_edit(self, clip_id: int):
         c = self.store.clip(clip_id)

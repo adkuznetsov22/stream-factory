@@ -36,7 +36,7 @@ banners — области с рекламой букмекеров, казин�
 Верни строго JSON без пояснений:
 {{"virality": 0-100, "hook": 0-10, "payoff": 0-10, "standalone": 0-10,
  "themes": {{{themes}}},
- "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 35–58 секунд, короче 30 нельзя
+ "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 20–45 секунд: сильный пик режь до 25–35, начинай за 1–2 секунды до сути, лишний разгон убирай; короче 15 нельзя
  "overlay": "текст-хук на видео до 40 символов, без кавычек",
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
  "description": "1 предложение",
@@ -107,7 +107,7 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     trim = out.get("trim") or {}
     try:
         a, b = float(trim.get("start", 0)), float(trim.get("end", t1 - t0))
-        out["trim"] = {"start": max(0.0, a), "end": min(t1 - t0, b)} if b - a >= 30 else None
+        out["trim"] = {"start": max(0.0, a), "end": min(t1 - t0, b)} if b - a >= 15 else None
     except (TypeError, ValueError):
         out["trim"] = None
     out["banners"] = _boxes(out.get("banners"))

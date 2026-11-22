@@ -594,3 +594,24 @@ def test_bridge_reconcile_and_attempts():
 
 
 test_bridge_reconcile_and_attempts()
+
+
+def test_quality_gates():
+    import json
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        assert a.skip_reason(None) is None
+        assert "слабый клип" in a.skip_reason({"virality": 20, "hook": 9})
+        assert "слабый хук" in a.skip_reason({"virality": 80, "hook": 3})
+        assert "небезопасно" in a.skip_reason({"virality": 80, "hook": 8, "safety": {"sexual": {"level": 3}}})
+        assert a.skip_reason({"virality": 80, "hook": 8, "safety": {"sexual": {"level": 2}}}) is None
+        panel, ad = [0.78, 0.58, 0.22, 0.24], [0.1, 0.1, 0.2, 0.1]
+        for i in range(12):
+            cid = a.store.add("buster", 0, 1, 5.0)
+            a.store.update(cid, judge={"virality": 50, "banners": [panel] + ([ad] if i == 0 else [])})
+        assert a.real_banners("buster", [panel, ad]) == [ad], "the permanent panel must not be blurred, the rare ad must"
+        assert a.real_banners("newbie", [panel]) == [panel], "too little history: keep the judge's boxes"
+        print("ok: quality gates, static overlays")
+
+
+test_quality_gates()
