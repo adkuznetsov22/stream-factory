@@ -111,7 +111,16 @@ class App:
         self.brain = Brain(self)
         self.publisher.seed_targets()
         self._migrate_legacy()
+        self._recover_interrupted()
         self._bootstrap_owner()
+
+    def _recover_interrupted(self):
+        """A restart kills the render queue: clips left in 'rendering' would hang forever. Built ones become ready, the rest expire."""
+        for c in self.store.rows("SELECT id, path FROM clips WHERE status IN ('rendering', 'detected')"):
+            if c["path"] and Path(c["path"]).exists():
+                self.store.update(c["id"], status="ready")
+            else:
+                self.store.update(c["id"], status="expired", error="сборку прервал перезапуск сервиса, момент потерян")
 
     # ---- settings / streamer profiles ------------------------------------------
     def apply_settings(self, values: dict, save: bool = True) -> dict:

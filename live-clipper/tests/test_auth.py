@@ -1237,3 +1237,23 @@ def test_clip_critic_parsing_and_failures():
 
 
 test_clip_critic_parsing_and_failures()
+
+
+def test_interrupted_clips_are_recovered_on_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        f = Path(tmp) / "done.mp4"
+        f.write_bytes(b"v")
+        stuck = a.store.add("x", 0, 1, 5.0)
+        a.store.update(stuck, status="rendering")
+        built = a.store.add("x", 0, 1, 5.0)
+        a.store.update(built, status="rendering", path=str(f))
+        fresh = a.store.add("x", 0, 1, 5.0)
+        a.store.update(fresh, status="review")
+        a2 = app_mod.App(a.s)
+        assert a2.store.clip(stuck)["status"] == "expired" and "перезапуск" in a2.store.clip(stuck)["error"]
+        assert a2.store.clip(built)["status"] == "ready" and a2.store.clip(fresh)["status"] == "review"
+        print("ok: interrupted clips recovered")
+
+
+test_interrupted_clips_are_recovered_on_start()
