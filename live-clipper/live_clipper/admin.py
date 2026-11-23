@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import policy, profiles
@@ -104,6 +104,9 @@ def is_clean(r: dict) -> bool:
     if j.get("virality") is None or j.get("banners"):
         return False
     return not sf.get("profanity") and not any(v.get("level", 0) >= 2 for v in (sf.get("categories") or {}).values())
+
+
+KIND_LABELS = {"telegram": "Telegram", "vk": "VK", "youtube": "YouTube", "tiktok_bridge": "TikTok"}
 
 
 def create_api(app: "App") -> FastAPI:
@@ -257,8 +260,9 @@ def create_api(app: "App") -> FastAPI:
                         "acct_state": t.get("acct_state") or "new", "note": t.get("note") or "", "error_streak": t.get("error_streak") or 0,
                         "daily_limit": t["daily_limit"], "day": stats["day"], "week": stats["week"], "queued": stats["queued"],
                         "last": last, "remote_status": (remote or {}).get("status"), "remote_group": (remote or {}).get("accountGroup"),
-                        "health": app.account_agent.view(t, now), "advice": app.account_agent.open_advice(t["id"])})
-        return {"accounts": out}
+                        "health": app.account_agent.view(t, now), "advice": app.account_agent.open_advice(t["id"]),
+                        "rubric": t.get("rubric") or {"name": "", "themes": [], "tags": []}, "exp_group": t.get("exp_group") or ""})
+        return {"accounts": out, "themes": policy.THEMES}
 
     @api.get("/api/accounts/{target_id}/events")
     def account_events(target_id: int):
@@ -298,6 +302,18 @@ def create_api(app: "App") -> FastAPI:
             fields["error_streak"] = 0
         if "note" in body:
             fields["note"] = str(body["note"])[:500]
+        if "exp_group" in body:
+            fields["exp_group"] = str(body["exp_group"] or "").strip()[:20]
+        if "rubric" in body:
+            r = body["rubric"] or {}
+            themes = [x for x in (r.get("themes") or []) if x in policy.THEMES]
+            tags = [("#" + str(x).lstrip("#")).strip()[:40] for x in (r.get("tags") or []) if str(x).strip("# ")][:15]
+            fields["rubric"] = {"name": str(r.get("name") or "").strip()[:60], "themes": themes, "tags": tags}
+            pol = policy.normalize(store.target(target_id).get("policy"))
+            pol["themes"] = {k: (1.0 if not themes or k in themes else 0.0) for k in policy.THEMES}
+            fields["policy"] = pol
+            app.account_agent.event(target_id, "note", f"Рубрика: «{fields['rubric']['name'] or 'без рубрики'}»"
+                                    + (f", темы: {', '.join(policy.THEMES[x] for x in themes)}" if themes else ", все темы"))
         if "project_id" in body and int(body["project_id"]) != (store.target(target_id).get("project_id") or app.default_project_id):
             if not store.project(int(body["project_id"])):
                 raise HTTPException(400, "проект не найден")
@@ -881,6 +897,39 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(400, str(e)[:300])
         return {"ok": True}
 
+    @api.get("/api/stats/experiments")
+    def stats_experiments(days: int = 14, project: int = 0):
+        """Account groups (hypotheses) side by side: same project, same period, mature posts with view counts."""
+        now = time.time()
+        rows = store.rows(
+            "SELECT t.id AS tid, COALESCE(NULLIF(t.exp_group, ''), '') AS grp, p.views FROM publications p JOIN targets t ON t.id = p.target_id "
+            "JOIN clips c ON c.id = p.clip_id WHERE p.status = 'done' AND p.views IS NOT NULL AND p.done_at BETWEEN ? AND ?"
+            + (" AND c.project_id = ?" if project else ""), now - max(1, min(days, 90)) * 86400, now - 86400, *([project] if project else []))
+        accounts = {}
+        for t in store.targets(project_id=project):
+            accounts.setdefault(t.get("exp_group") or "", set()).add(t["id"])
+        groups: dict = {}
+        for r in rows:
+            groups.setdefault(r["grp"], []).append(r["views"])
+        out = []
+        for g, views in sorted(groups.items()):
+            if not g:
+                continue
+            views.sort()
+            out.append({"group": g, "accounts": len(accounts.get(g, ())), "posts": len(views), "avg_views": round(sum(views) / len(views)),
+                        "median_views": views[len(views) // 2], "share_over_1000": round(sum(1 for v in views if v >= 1000) / len(views), 2)})
+        verdict = "создайте группы: у аккаунтов в «Аккаунты → Группа эксперимента» впишите A, B …"
+        if len(out) >= 2:
+            ranked = sorted(out, key=lambda x: -x["avg_views"])
+            top, second = ranked[0], ranked[1]
+            if min(top["posts"], second["posts"]) < 15:
+                verdict = "мало данных: нужно хотя бы 15 постов с цифрами в каждой группе"
+            elif second["avg_views"] and top["avg_views"] >= 1.3 * second["avg_views"]:
+                verdict = f"группа «{top['group']}» впереди: {top['avg_views']} против {second['avg_views']} просмотров на пост"
+            else:
+                verdict = "разница меньше 30%: значимого победителя пока нет"
+        return {"groups": out, "verdict": verdict}
+
     @api.get("/api/stats/insights")
     def stats_insights(days: int = 30, project: int = 0):
         """What actually works: views by headline variant and by posting hour (Moscow time)."""
@@ -956,6 +1005,8 @@ def create_api(app: "App") -> FastAPI:
                 out[k] = max(lo, min(int(body[k]), hi))
         if "auto_discover" in body:
             out["auto_discover"] = int(bool(body["auto_discover"]))
+        if "client_name" in body:
+            out["client_name"] = str(body["client_name"] or "").strip()[:80]
         if "goal_views_day" in body:
             out["goal_views_day"] = max(0, int(body["goal_views_day"] or 0)) or None
         if "fixed_cost_month" in body:
@@ -967,6 +1018,87 @@ def create_api(app: "App") -> FastAPI:
         if "overrides" in body:
             out["overrides"] = profiles.clean_overrides(body["overrides"], LAYOUTS)
         return out
+
+    def client_report(pid: int, days: int) -> dict:
+        """What the client may see: reach only. No account names, costs or settings."""
+        days = max(1, min(days, 90))
+        now = time.time()
+        p = store.project(pid)
+        rows = store.rows(
+            "SELECT p.id, p.views, p.done_at, p.url, t.kind, c.title FROM publications p JOIN targets t ON t.id = p.target_id "
+            "JOIN clips c ON c.id = p.clip_id WHERE p.status = 'done' AND COALESCE(c.project_id, ?) = ? AND p.done_at > ?",
+            app.default_project_id, pid, now - 2 * days * 86400)
+        cur = [r for r in rows if r["done_at"] > now - days * 86400]
+        prev = [r for r in rows if r["done_at"] <= now - days * 86400]
+        views = lambda xs: sum(r["views"] or 0 for r in xs)
+        with_views = [r for r in cur if r["views"] is not None]
+        daily: dict = {}
+        for r in cur:
+            d = time.strftime("%d.%m", time.gmtime(r["done_at"] + 3 * 3600))
+            row = daily.setdefault(d, {"day": d, "posts": 0, "views": 0})
+            row["posts"] += 1
+            row["views"] += r["views"] or 0
+        by_kind: dict = {}
+        for r in cur:
+            row = by_kind.setdefault(KIND_LABELS.get(r["kind"], r["kind"]), {"platform": KIND_LABELS.get(r["kind"], r["kind"]), "posts": 0, "views": 0})
+            row["posts"] += 1
+            row["views"] += r["views"] or 0
+        top = sorted((r for r in with_views if r["views"]), key=lambda r: -r["views"])[:10]
+        return {"project": p["name"], "client": p.get("client_name") or "", "days": days, "posts": len(cur), "posts_with_views": len(with_views),
+                "views": views(cur), "avg_views": round(views(with_views) / len(with_views)) if with_views else None,
+                "prev_views": views(prev), "prev_posts": len(prev), "daily": list(daily.values())[::-1], "platforms": list(by_kind.values()),
+                "top": [{"title": r["title"] or "", "views": r["views"], "url": r["url"], "platform": KIND_LABELS.get(r["kind"], r["kind"]),
+                         "date": time.strftime("%d.%m", time.gmtime(r["done_at"] + 3 * 3600))} for r in top]}
+
+    @api.post("/api/projects/{project_id}/report-link")
+    async def report_link(project_id: int, body: dict = Body(default={})):
+        """Public read-only link for the client; making a new one revokes the old."""
+        import secrets
+        if not store.project(project_id):
+            raise HTTPException(404, "проект не найден")
+        token = None if body.get("revoke") else secrets.token_urlsafe(24)
+        store.update_project(project_id, report_token=token)
+        return {"token": token}
+
+    @api.get("/r/{token}")
+    async def public_report(token: str, days: int = 7):
+        from html import escape
+        p = store.row("SELECT id FROM projects WHERE report_token = ? AND report_token IS NOT NULL", token)
+        if not p:
+            raise HTTPException(404)
+        r = client_report(p["id"], days)
+        fmt = lambda n: "—" if n is None else f"{n:,}".replace(",", " ")
+        delta = ""
+        if r["prev_views"]:
+            pct = round((r["views"] - r["prev_views"]) / r["prev_views"] * 100)
+            delta = f'<span class="{"up" if pct >= 0 else "down"}">{"+" if pct >= 0 else ""}{pct}% к предыдущему периоду</span>'
+        mx = max((d["views"] for d in r["daily"]), default=0) or 1
+        bars = "".join(f'<div class="bar" title="{d["day"]}: {fmt(d["views"])}"><i style="height:{max(4, round(d["views"] / mx * 100))}%"></i><b>{d["day"]}</b></div>' for d in r["daily"])
+        plats = "".join(f'<tr><td>{escape(x["platform"])}</td><td>{x["posts"]}</td><td>{fmt(x["views"])}</td></tr>' for x in r["platforms"])
+        link = lambda x: f'<a href="{escape(x["url"])}">открыть</a>' if (x["url"] or "").startswith("http") else ""
+        tops = "".join(f'<tr><td>{escape(x["date"])}</td><td>{escape(x["platform"])}</td><td>{escape(x["title"])}</td><td>{fmt(x["views"])}</td><td>{link(x)}</td></tr>' for x in r["top"])
+        links = "".join(f'<a href="?days={d}"{" class=on" if d == r["days"] else ""}>{l}</a>' for d, l in ((1, "сутки"), (7, "7 дней"), (30, "30 дней")))
+        note = "" if r["posts_with_views"] == r["posts"] else f'<p class="note">По {r["posts"] - r["posts_with_views"]} из {r["posts"]} постов цифры просмотров ещё не получены, итог может вырасти.</p>'
+        page = f"""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Отчёт: {escape(r["project"])}</title><style>
+body{{font:15px/1.5 system-ui,sans-serif;background:#0b0c10;color:#e8e8ea;margin:0;padding:32px 16px}}main{{max-width:900px;margin:auto}}
+h1{{font-size:24px;margin:0 0 4px}}h2{{font-size:16px;margin:28px 0 8px;color:#9a9aa5}}.sub{{color:#9a9aa5}}.tabs a{{color:#9a9aa5;margin-right:14px;text-decoration:none}}.tabs a.on{{color:#fff;border-bottom:2px solid #ff3d8b}}
+.kpi{{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:18px}}.kpi div{{background:#14151b;border:1px solid #23242c;border-radius:12px;padding:14px}}
+.kpi b{{display:block;font-size:26px}}.kpi span{{color:#9a9aa5;font-size:13px}}.up{{color:#4ade80}}.down{{color:#f87171}}
+.bars{{display:flex;gap:4px;align-items:flex-end;height:120px;margin-top:8px}}.bar{{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%}}.bar i{{display:block;width:100%;background:#ff3d8b99;border-radius:3px}}.bar b{{font-size:10px;color:#9a9aa5;font-weight:400;margin-top:4px}}
+table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6px;border-top:1px solid #23242c;font-size:14px}}th{{color:#9a9aa5;font-weight:400}}a{{color:#ff3d8b}}.note{{color:#fbbf24;font-size:13px}}
+</style><main><h1>{escape(r["client"] or r["project"])}</h1><div class="sub">Проект «{escape(r["project"])}» · охваты за период</div>
+<p class="tabs">{links}</p>
+<div class="kpi"><div><b>{fmt(r["views"])}</b><span>просмотров</span><br>{delta}</div><div><b>{r["posts"]}</b><span>публикаций</span></div><div><b>{fmt(r["avg_views"])}</b><span>просмотров на пост</span></div></div>{note}
+<h2>По дням</h2><div class="bars">{bars}</div><h2>По площадкам</h2><table><tr><th>Площадка</th><th>Постов</th><th>Просмотров</th></tr>{plats}</table>
+<h2>Лучшие публикации</h2><table><tr><th>Дата</th><th>Площадка</th><th>Заголовок</th><th>Просмотры</th><th></th></tr>{tops}</table></main></html>"""
+        return HTMLResponse(page, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+    @api.get("/api/projects/{project_id}/client-report")
+    async def client_report_json(project_id: int, days: int = 7):
+        if not store.project(project_id):
+            raise HTTPException(404, "проект не найден")
+        return client_report(project_id, days)
 
     @api.get("/api/projects/check-category")
     async def check_category(game: str, language: str = "RU"):
@@ -1031,8 +1163,9 @@ def create_api(app: "App") -> FastAPI:
                 "defaults": {k: getattr(app.s, k) for k in (*profiles.OVERRIDES, "hashtags", "layout")}}
 
     @api.get("/api/projects")
-    async def projects():
-        return [project_out(p) for p in store.projects()]
+    async def projects(request: Request):
+        owner = request.state.user["role"] == "owner"
+        return [{k: v for k, v in project_out(p).items() if owner or k != "report_token"} for p in store.projects()]
 
     @api.post("/api/projects")
     async def add_project(body: dict = Body()):

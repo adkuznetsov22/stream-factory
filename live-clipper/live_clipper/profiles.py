@@ -64,6 +64,7 @@ def context(project: dict | None) -> dict:
         "safety_note": safety,
         "judge_notes": prof["judge_notes"],
         "glossary": ", ".join(prof["glossary"]),
+        "want_context": prof["genre"] == "esports",
     }
 
 

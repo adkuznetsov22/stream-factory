@@ -39,7 +39,7 @@ banners — области с рекламой букмекеров, казин�
 {{"virality": 0-100, "hook": 0-10, "payoff": 0-10, "standalone": 0-10,
  "themes": {{{themes}}},
  "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 20–45 секунд: сильный пик режь до 25–35, начинай за 1–2 секунды до сути, лишний разгон убирай; короче 15 нельзя
- "overlay": "текст-хук на видео до 40 символов, без кавычек",
+ "overlay": "текст-хук на видео до 40 символов, без кавычек",{context_field}
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
  "alt_titles": ["другой заголовок до 80 символов с иным углом (вопрос или недосказанность)", "третий вариант с иным углом (эмоция или цифра)"],
  "description": "1 предложение",
@@ -95,6 +95,8 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
         viewer=f"\nЗрители уже нарезали этот момент на Twitch: {'; '.join(viewer_titles)}" if viewer_titles else "",
         speech=speech[:3000], chat="\n".join(chat[-40:])[:2500] or "(нет)",
         topic=ctx["topic"], audience=ctx["audience"], moments=ctx["moments"], safety_note=ctx["safety_note"],
+        context_field=('\n "context": "если на кадрах ЧИТАЕТСЯ счёт, команды или стадия турнира — строка до 40 символов вроде «NAVI vs FaZe · 12:10». '
+                       'Только то, что реально видно, ничего не выдумывай; иначе пустая строка",') if ctx.get("want_context") else "",
         glossary=f"\nИмена, команды и термины проекта (пиши их точно): {ctx['glossary']}." if ctx["glossary"] else "",
         judge_notes=f"\nДополнительно от владельца проекта: {ctx['judge_notes']}" if ctx["judge_notes"] else "",
         cats=", ".join(f"{k} ({v})" for k, v in CATEGORIES.items()),
@@ -118,6 +120,7 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     except (TypeError, ValueError):
         out["trim"] = None
     out["banners"] = _boxes(out.get("banners"))
+    out["context"] = re.sub(r"[^\w\s.,:·+%№/-]", "", str(out.get("context") or "")).strip()[:40]
     alts = out.get("alt_titles")
     out["alt_titles"] = [str(x).strip()[:100] for x in alts if str(x).strip()][:2] if isinstance(alts, list) else []
     out["model"] = model

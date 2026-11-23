@@ -932,3 +932,71 @@ def test_account_agent_and_data_loop():
 
 
 test_account_agent_and_data_loop()
+
+
+def test_rubrics_experiments_reports_context():
+    import time
+    from fastapi.testclient import TestClient
+    from live_clipper import policy, render as R, profiles
+    from live_clipper.render import RenderSpec
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        now = time.time()
+        # rubric: only "fail" clips reach this account; its tags join the post
+        t = a.store.add_target(kind="tiktok_bridge", name="fails", mode="manual", config={"account_id": "F1"})
+        a.store.update_target(t, enabled=1, check_ok=1)
+        assert c.put(f"/api/accounts/{t}", json={"rubric": {"name": "Фейлы", "themes": ["fail", "bogus"], "tags": ["fails", "#fun"]}}).status_code == 200
+        accs = c.get("/api/accounts").json()
+        row = next(x for x in accs["accounts"] if x["id"] == t)
+        assert row["rubric"]["themes"] == ["fail"] and row["rubric"]["tags"] == ["#fails", "#fun"] and "fail" in accs["themes"], row["rubric"]
+        pol = a.store.target(t)["policy"]
+        clip = lambda theme: {"login": "x", "score": 10, "judge": {"virality": 80, "themes": {theme: 0.9}}, "safety": {}}
+        assert policy.decide(pol, clip("fail"))["action"] == "allow"
+        off = policy.decide(pol, clip("funny"))
+        assert off["action"] == "skip" and "рубрик" in off["reasons"][-1], off
+        c.put(f"/api/accounts/{t}", json={"rubric": {"name": "", "themes": []}})
+        assert policy.decide(a.store.target(t)["policy"], clip("funny"))["action"] == "allow", "no rubric: every theme is fine again"
+
+        # experiments: two groups of accounts, enough posts
+        ta, tb = (a.store.add_target(kind="vk", name=n, config={}) for n in ("A1", "B1"))
+        c.put(f"/api/accounts/{ta}", json={"exp_group": "A"})
+        c.put(f"/api/accounts/{tb}", json={"exp_group": "B"})
+        for target, views in ((ta, 3000), (tb, 1000)):
+            for i in range(16):
+                cid = a.store.add("buster", 0, 1, 5.0)
+                p = a.store.add_publication(cid, target)
+                a.store.update_publication(p, status="done", done_at=now - 3 * 86400 - i * 3600)
+                a.store.update_publication(p, views=views + i)
+        ex = c.get("/api/stats/experiments?days=14").json()
+        assert [g["group"] for g in ex["groups"]] == ["A", "B"] and "«A» впереди" in ex["verdict"], ex
+
+        # client report: public page shows reach only
+        gta = a.default_project_id
+        c.put(f"/api/projects/{gta}", json={"client_name": "Блогер Иван"})
+        token = c.post(f"/api/projects/{gta}/report-link").json()["token"]
+        anon = TestClient(create_api(a))
+        page = anon.get(f"/r/{token}?days=7")
+        assert page.status_code == 200 and "Блогер Иван" in page.text and "просмотров" in page.text, page.text[:200]
+        assert "A1" not in page.text and "B1" not in page.text and "fails" not in page.text, "account names must not leak"
+        assert anon.get("/r/nope").status_code == 404
+        mod = TestClient(create_api(a))
+        c.post("/api/users", json={"login": "mod", "name": "M", "password": "moderator-1", "role": "moderator"})
+        login(mod, "mod", "moderator-1")
+        assert all("report_token" not in p for p in mod.get("/api/projects").json()), "moderators must not see the report link"
+        assert any(p.get("report_token") == token for p in c.get("/api/projects").json())
+        c.post(f"/api/projects/{gta}/report-link", json={"revoke": True})
+        assert anon.get(f"/r/{token}").status_code == 404
+
+        # esports context plate
+        assert profiles.context({"profile": {"genre": "esports"}})["want_context"] and not profiles.context(None)["want_context"]
+        s = a.s.model_copy(update={"data_dir": Path(tmp)})
+        d = Path(tmp) / "r"; d.mkdir()
+        vf, _ = R._video_filter(s, RenderSpec(trim_start=0, trim_end=20, overlay="x", credit="c", context="NAVI vs FaZe · 12:10"), d)
+        assert "context.txt" in vf and (d / "context.txt").read_text() == "NAVI vs FaZe · 12:10"
+        vf, _ = R._video_filter(s, RenderSpec(trim_start=0, trim_end=20, overlay="x", credit="c"), d)
+        assert "context.txt" not in vf
+        print("ok: rubrics, experiments, client report, context plate")
+
+
+test_rubrics_experiments_reports_context()

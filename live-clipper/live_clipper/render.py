@@ -200,6 +200,7 @@ class RenderSpec:
     mute: list[list[float]] = field(default_factory=list)
     teaser: list[float] | None = None
     cut_at: float | None = None
+    context: str = ""
 
 
 def _blur_prefix(fps: int, boxes: list[list[float]]) -> str:
@@ -247,6 +248,10 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         size = min(68, int(960 / (0.66 * max(len(x) for x in lines))))
         filters.append(f"drawtext=fontfile={font}:textfile=title.txt:fontsize={size}:fontcolor=white:line_spacing=12:"
                        f"box=1:boxcolor=black@0.62:boxborderw=26:x=(w-text_w)/2:y={title_y}:enable='lt(t,4.5)'")
+    if spec.context.strip():
+        (clip_dir / "context.txt").write_text(spec.context.strip(), encoding="utf-8")
+        filters.append(f"drawtext=fontfile={font}:textfile=context.txt:fontsize=38:fontcolor=white:box=1:boxcolor=0x1d4ed8@0.85:"
+                       f"boxborderw=14:x=(w-text_w)/2:y=64")
     (clip_dir / "credit.txt").write_text(spec.credit, encoding="utf-8")
     filters.append(f"drawtext=fontfile={font}:textfile=credit.txt:fontsize=40:fontcolor=white@0.85:"
                    f"shadowcolor=black:shadowx=3:shadowy=3:x=(w-text_w)/2:y=h-150")
@@ -295,7 +300,7 @@ async def build_cold_open(clip_dir: Path, spec: RenderSpec) -> RenderSpec | None
     mute += [[max(m0, spec.trim_start) - spec.trim_start + d, min(m1, spec.trim_end) - spec.trim_start + d]
              for m0, m1 in spec.mute if m1 > spec.trim_start and m0 < spec.trim_end]
     return RenderSpec(trim_start=0.0, trim_end=d + main, overlay=spec.overlay, credit=spec.credit, layout=spec.layout,
-                      facecam=spec.facecam, subtitles=spec.subtitles, lines=lines, blur=spec.blur, mute=mute, cut_at=d)
+                      facecam=spec.facecam, subtitles=spec.subtitles, lines=lines, blur=spec.blur, mute=mute, cut_at=d, context=spec.context)
 
 
 SFX = {

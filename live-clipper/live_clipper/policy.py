@@ -113,6 +113,8 @@ def decide(policy: dict, clip: dict) -> dict:
         virality = min(100.0, 25 + (clip.get("score") or 0) * 5)
     themes = judge.get("themes") or {}
     theme_w = max((p["themes"].get(t, 1.0) for t, v in themes.items() if v >= 0.5), default=1.0)
+    if action == "allow" and theme_w == 0:
+        action, _ = "skip", reasons.append("тема клипа не подходит рубрике аккаунта")
     rank = virality * theme_w * p["streamers"].get(clip.get("login", ""), 1.0)
     if action == "allow" and virality < p["min_virality"]:
         action, _ = "skip", reasons.append(f"виральность {virality:.0f} < {p['min_virality']}")

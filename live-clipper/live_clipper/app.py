@@ -368,7 +368,7 @@ class App:
         cfg = self.cfg(clip.get("project_id"))
         layout = e.get("layout") or prof.get("layout") or cfg.layout
         return RenderSpec(
-            trim_start=e["trim_start"], trim_end=e["trim_end"], overlay=e.get("overlay", ""),
+            trim_start=e["trim_start"], trim_end=e["trim_end"], overlay=e.get("overlay", ""), context=e.get("context", ""),
             credit=f"twitch.tv/{clip['login']}", layout=layout,
             facecam=e.get("facecam") or prof.get("facecam"),
             subtitles=e.get("subtitles", self.s.subtitles), lines=clip["subs"] or [],
@@ -426,6 +426,8 @@ class App:
             meta = {**meta, **{k: verdict[k] for k in ("overlay", "title", "description") if verdict.get(k)}}
             if verdict.get("alt_titles"):
                 meta["alt_titles"] = verdict["alt_titles"]
+            if ctx.get("want_context") and verdict.get("context"):
+                edit["context"] = verdict["context"]
             if verdict.get("trim"):
                 trim = (trim[0] + verdict["trim"]["start"], trim[0] + verdict["trim"]["end"])
                 edit.update(trim_start=round(trim[0], 2), trim_end=round(trim[1], 2), overlay=meta["overlay"])

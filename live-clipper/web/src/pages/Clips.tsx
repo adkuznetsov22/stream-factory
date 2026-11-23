@@ -153,6 +153,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
             <Trim c={c} value={[edit.trim_start, edit.trim_end]} onChange={([a, b]) => setEdit({ ...edit, trim_start: a, trim_end: b })} />
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Текст на видео (плашка)"><Input value={edit.overlay} maxLength={60} onChange={(e) => setEdit({ ...edit, overlay: e.target.value })} /></Field>
+              <Field label="Плашка контекста" hint="Сверху: команды, счёт, стадия. Для киберспорта судья заполняет сам, только если это видно на кадре"><Input value={edit.context ?? ""} maxLength={40} placeholder="NAVI vs FaZe · 12:10" onChange={(e) => setEdit({ ...edit, context: e.target.value })} /></Field>
               <Field label="Раскладка"><Select value={edit.layout ?? ""} onChange={(e) => setEdit({ ...edit, layout: e.target.value || undefined })}>
                 <option value="">как у стримера / по умолчанию</option><option value="blur">геймплей по центру, размытый фон</option><option value="facecam">вебка сверху, игра снизу</option><option value="full">игра на весь экран</option></Select></Field>
             </div>

@@ -54,9 +54,9 @@ COLUMNS = {
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0",
-                "autonomy": "TEXT DEFAULT 'suggest'"},
+                "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT"},
     "streamers": {"project_id": "INTEGER"},
-    "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL"},
+    "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL", "client_name": "TEXT", "report_token": "TEXT"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
@@ -65,7 +65,7 @@ INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_login ON clips (login, created_at)",
     "CREATE INDEX IF NOT EXISTS pub_clip ON publications (clip_id)",
 ]
-JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags", "profile", "overrides"}
+JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags", "profile", "overrides", "rubric"}
 
 
 def _decode(row: dict) -> dict:

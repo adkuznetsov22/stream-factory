@@ -23,6 +23,7 @@ export default function Stats() {
   const { data } = useApi<S>(`/api/stats?days=${days}`);
   const ins = useApi<{ variants: { key: number; posts: number; avg_views: number }[]; hours: { key: number; posts: number; avg_views: number }[]; samples: number }>("/api/stats/insights");
   const cal = useApi<{ n: number; correlation: number | null; verdict: string; buckets: { label: string; posts: number; avg_views: number | null }[] }>(`/api/stats/calibration?days=${days === "1" ? 7 : days}`).data;
+  const exp = useApi<{ groups: { group: string; accounts: number; posts: number; avg_views: number; median_views: number; share_over_1000: number }[]; verdict: string }>("/api/stats/experiments").data;
   const rep = useApi<Report>(`/api/projects/report?days=${days}`).data;
   const t = data?.totals;
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -41,6 +42,10 @@ export default function Stats() {
           <td className="tabular-nums" title={`ИИ: ${num(p.ai_rub)} ₽ ($${p.ai_usd}) · прочие: ${num(p.fixed_rub)} ₽`}>{num(p.total_rub)} ₽{p.ai_budget_day ? <span className={`ml-1 text-xs ${p.ai_day_usd >= p.ai_budget_day ? "text-err" : "text-muted"}`}>сутки ${p.ai_day_usd} из ${p.ai_budget_day}</span> : null}</td>
           <td className="tabular-nums">{p.cost_per_1000_rub != null ? `${num(p.cost_per_1000_rub)} ₽` : <span className="text-muted" title="Нет просмотров">—</span>}</td></tr>)}
           {rep && !rep.projects.length && <tr><td colSpan={9} className="p-6 text-center text-muted">Нет проектов.</td></tr>}</tbody></table></Card>
+    <Card className="mb-5"><CardHeader title="Эксперименты: группы аккаунтов" hint="Группу задаёте у аккаунта («Аккаунты» → раскрыть → «Группа эксперимента»). Сравниваются посты старше суток за 14 дней." />
+      {exp && exp.groups.length > 0 && <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Группа</th><th>Аккаунтов</th><th>Постов</th><th>Просмотров на пост</th><th>Медиана</th><th>Постов от 1000</th></tr></thead>
+        <tbody>{exp.groups.map((g) => <tr key={g.group} className="border-t border-line"><td className="px-4 py-2 font-medium">{g.group}</td><td>{g.accounts}</td><td className="tabular-nums">{g.posts}</td><td className="tabular-nums font-semibold">{num(g.avg_views)}</td><td className="tabular-nums">{num(g.median_views)}</td><td className="tabular-nums">{Math.round(g.share_over_1000 * 100)}%</td></tr>)}</tbody></table>}
+      <div className="border-t border-line px-4 py-2 text-sm text-muted">{exp?.verdict}</div></Card>
     <Card className="mb-5"><CardHeader title="Насколько судья угадывает просмотры" hint="Сравнение оценки ИИ-судьи с тем, сколько просмотров реально набрали посты (старше суток, с внесёнными цифрами). Если связи нет, оценка не помогает отбору, и критерии надо менять в профиле проекта." />
       <div className="grid gap-3 p-4 sm:grid-cols-4">
         <div><div className="text-xs text-muted">Постов в выборке</div><div className="text-xl font-semibold tabular-nums">{cal?.n ?? 0}</div></div>

@@ -5,7 +5,7 @@ import { Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Textarea,
 
 type Profile = { genre: string; topic: string; moments: string; titles: string; judge_notes: string; safety_notes: string; glossary: string[] };
 type Presets = { presets: Record<string, { label: string; moments: string; titles: string }>; defaults: Record<string, any> };
-type P = { fixed_cost_month: number | null; goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
+type P = { client_name: string | null; report_token: string | null; fixed_cost_month: number | null; goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
 
 function Words({ value, onChange, plain }: { value: string[]; onChange: (v: string[]) => void; plain?: boolean }) {
   const [t, setT] = useState("");
@@ -63,6 +63,12 @@ function ProjectCard({ p, presets, onChange, startOpen }: { p: P; presets?: Pres
       <Field label="Язык стримов"><Select value={f.language} onChange={(e) => setF({ ...f, language: e.target.value })}><option value="RU">Русский</option><option value="EN">Английский</option><option value="UK">Украинский</option><option value="KK">Казахский</option></Select></Field>
       <Field label="Мин. зрителей"><Input type="number" value={f.min_viewers} onChange={(e) => setF({ ...f, min_viewers: +e.target.value })} /></Field>
       <Field label="Макс. стримов одновременно"><Input type="number" min={1} max={50} value={f.max_streams} onChange={(e) => setF({ ...f, max_streams: +e.target.value })} /></Field>
+      <Field label="Клиент (блогер)" hint="Имя в отчёте, который видит клиент"><Input value={f.client_name ?? ""} placeholder="для кого этот проект" onChange={(e) => setF({ ...f, client_name: e.target.value })} /></Field>
+      <Field label="Отчёт для клиента" hint="Публичная ссылка только с охватами: без аккаунтов и расходов. Новая ссылка отключает старую"><div className="flex flex-wrap gap-2">
+        {f.report_token && <Button size="sm" onClick={() => navigator.clipboard.writeText(`${location.origin}/r/${f.report_token}`).then(() => alert("Ссылка скопирована"))}>Скопировать ссылку</Button>}
+        {f.report_token && <a href={`/r/${f.report_token}`} target="_blank"><Button size="sm" variant="ghost">Открыть</Button></a>}
+        <Button size="sm" variant={f.report_token ? "ghost" : "default"} loading={busy === "link"} onClick={() => run("link", () => api<{ token: string | null }>(`/api/projects/${p.id}/report-link`, { body: {} })).then((r) => r && setF({ ...f, report_token: r.token }))}>{f.report_token ? "Новая ссылка" : "Создать ссылку"}</Button>
+        {f.report_token && <Button size="sm" variant="ghost" onClick={() => confirm("Отключить ссылку? Клиент потеряет доступ.") && run("link", () => api(`/api/projects/${p.id}/report-link`, { body: { revoke: true } })).then(() => setF({ ...f, report_token: null }))}>Отключить</Button>}</div></Field>
       <Field label="Цель: просмотров в сутки" hint="Статистика сравнивает с ней прирост за 24 часа"><Input type="number" min={0} value={f.goal_views_day ?? ""} placeholder="не задана" onChange={(e) => setF({ ...f, goal_views_day: e.target.value ? +e.target.value : null })} /></Field>
       <Field label="Лимит ИИ в сутки, $" hint="Исчерпан — новые клипы без оценки судьи (публикуете вручную). Пусто — без лимита"><Input type="number" min={0} step={0.5} value={f.ai_budget_day ?? ""} placeholder="без лимита" onChange={(e) => setF({ ...f, ai_budget_day: e.target.value ? +e.target.value : null })} /></Field>
       <Field label="Прочие расходы, ₽/мес" hint="Сервер, аккаунты, софт — доля этого проекта. Входит в цену 1000 просмотров"><Input type="number" min={0} value={f.fixed_cost_month ?? ""} placeholder="не учитывать" onChange={(e) => setF({ ...f, fixed_cost_month: e.target.value ? +e.target.value : null })} /></Field>
