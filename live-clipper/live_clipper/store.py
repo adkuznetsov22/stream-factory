@@ -235,7 +235,8 @@ class Store:
         return self.row("SELECT * FROM projects WHERE id = ?", project_id)
 
     def add_project(self, **fields) -> int:
-        fields = {**fields, "created_at": time.time()}
+        fields = {k: json.dumps(v, ensure_ascii=False) if k in JSON_FIELDS and v is not None else v
+                  for k, v in {**fields, "created_at": time.time()}.items()}
         cur = self.db.execute(
             f"INSERT INTO projects ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))
         self.db.commit()

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Layers, Plus, Trash2, X } from "lucide-react";
-import { api, setProject, getProject, useApi } from "../api";
-import { Badge, Button, Card, Field, Input, PageHeader, Select, Textarea, Toggle, useAction } from "../ui";
+import { api, num, setProject, getProject, useApi } from "../api";
+import { Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Textarea, Toggle, useAction } from "../ui";
 
 type Profile = { genre: string; topic: string; moments: string; titles: string; judge_notes: string; safety_notes: string; glossary: string[] };
 type Presets = { presets: Record<string, { label: string; moments: string; titles: string }>; defaults: Record<string, any> };
@@ -17,6 +17,20 @@ function Words({ value, onChange, plain }: { value: string[]; onChange: (v: stri
   </div>;
 }
 
+type Check = { found: boolean; game: string | null; count: number; streams: { login: string; name: string; viewers: number; title: string }[] };
+
+function CategoryCheck({ game, language }: { game: string; language: string }) {
+  const { busy, run } = useAction();
+  const [res, setRes] = useState<Check | null>(null);
+  return <div className="space-y-2">
+    <Button size="sm" disabled={!game.trim()} loading={busy === "chk"} onClick={() => run("chk", () => api<Check>(`/api/projects/check-category?game=${encodeURIComponent(game.trim())}&language=${language}`)).then((r) => r && setRes(r))}>Проверить категорию на Twitch</Button>
+    {res && (res.found
+      ? <div className="rounded-lg bg-panel2 p-3 text-xs"><div className="mb-1 text-ok">Найдена категория «{res.game}», в эфире {res.count}+ стримов на этом языке. Впишите название именно так.</div>
+        {res.streams.map((x) => <div key={x.login} className="flex gap-2"><span className="w-36 truncate font-medium">{x.name}</span><span className="w-16 tabular-nums text-muted">{num(x.viewers)}</span><span className="truncate text-muted">{x.title}</span></div>)}</div>
+      : <div className="rounded-lg bg-panel2 p-3 text-xs text-err">Нет стримов в категории «{game}» на этом языке. Проверьте название (как на twitch.tv/directory) или язык.</div>)}
+  </div>;
+}
+
 const RULES: { key: string; label: string; hint: string; step?: number }[] = [
   { key: "trigger_score", label: "Порог детектора", hint: "Ниже — больше клипов, выше — только самые яркие", step: 0.5 },
   { key: "cooldown", label: "Пауза между клипами одного стримера, с", hint: "" },
@@ -28,9 +42,9 @@ const RULES: { key: string; label: string; hint: string; step?: number }[] = [
   { key: "auto_skip_virality", label: "Порог оценки судьи (из 100)", hint: "Ниже — клип отсеивается" },
 ];
 
-function ProjectCard({ p, presets, onChange }: { p: P; presets?: Presets; onChange: () => void }) {
+function ProjectCard({ p, presets, onChange, startOpen }: { p: P; presets?: Presets; onChange: () => void; startOpen?: boolean }) {
   const [f, setF] = useState<P>(p);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(!!startOpen);
   const pr = f.profile, ov = f.overrides ?? {}, def = presets?.defaults ?? {};
   const setPr = (k: keyof Profile, v: any) => setF({ ...f, profile: { ...pr, [k]: v } });
   const setOv = (k: string, v: any) => setF({ ...f, overrides: { ...ov, [k]: v === "" ? undefined : v } });
@@ -45,7 +59,7 @@ function ProjectCard({ p, presets, onChange }: { p: P; presets?: Presets; onChan
     </div>
     <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field label="Название"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-      <Field label="Игра / категория Twitch" hint="Точное название категории, например Grand Theft Auto VI"><Input value={f.game_name} onChange={(e) => setF({ ...f, game_name: e.target.value })} /></Field>
+      <Field label="Игра / категория Twitch" hint="Точное название категории, как на twitch.tv/directory"><div className="space-y-2"><Input value={f.game_name} onChange={(e) => setF({ ...f, game_name: e.target.value })} /><CategoryCheck game={f.game_name} language={f.language} /></div></Field>
       <Field label="Язык стримов"><Select value={f.language} onChange={(e) => setF({ ...f, language: e.target.value })}><option value="RU">Русский</option><option value="EN">Английский</option><option value="UK">Украинский</option><option value="KK">Казахский</option></Select></Field>
       <Field label="Мин. зрителей"><Input type="number" value={f.min_viewers} onChange={(e) => setF({ ...f, min_viewers: +e.target.value })} /></Field>
       <Field label="Макс. стримов одновременно"><Input type="number" min={1} max={50} value={f.max_streams} onChange={(e) => setF({ ...f, max_streams: +e.target.value })} /></Field>
@@ -75,7 +89,7 @@ function ProjectCard({ p, presets, onChange }: { p: P; presets?: Presets; onChan
             <Field label="Холодный старт" hint="Первые секунды — кульминация"><Select value={ov.cold_open === undefined ? "" : ov.cold_open ? "1" : "0"} onChange={(e) => setOv("cold_open", e.target.value === "" ? "" : e.target.value === "1")}>
               <option value="">как в общих ({def.cold_open ? "вкл" : "выкл"})</option><option value="1">включён</option><option value="0">выключен</option></Select></Field>
           </div>
-          <div className="mt-4"><Field label="Хэштеги проекта" hint={`Заменяют общие (${(def.hashtags ?? []).join(" ")}); пусто — используются общие`}><Words value={ov.hashtags ?? []} onChange={(v) => setOv("hashtags", v.length ? v : "")} /></Field></div>
+          <div className="mt-4"><Field label="Хэштеги проекта" hint={`Заменяют общие. Пусто: у основного проекта общие (${(def.hashtags ?? []).join(" ")}), у остальных только #shorts`}><Words value={ov.hashtags ?? []} onChange={(v) => setOv("hashtags", v.length ? v : "")} /></Field></div>
         </div>
       </div>}
     </div>
@@ -90,11 +104,33 @@ export default function Projects() {
   const { data, reload } = useApi<P[]>("/api/projects");
   const presets = useApi<Presets>("/api/project-presets").data;
   const { busy, run } = useAction();
-  const add = () => { const name = prompt("Название проекта (например, продукт или игра)"); if (name) run("add", () => api("/api/projects", { body: { name } }), "Проект создан").then(reload); };
+  const blank = { name: "", genre: "gaming", game_name: "", language: "RU", min_viewers: 5000, max_streams: 3 };
+  const [open, setOpen] = useState(false);
+  const [nf, setNf] = useState(blank);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const create = () => run("add", () => api<P>("/api/projects", { body: { name: nf.name, game_name: nf.game_name.trim(), language: nf.language, min_viewers: nf.min_viewers,
+    max_streams: nf.max_streams, auto_discover: !!nf.game_name.trim(), profile: { genre: nf.genre } } }), "Проект создан").then((r) => { if (r) { setOpen(false); setNf(blank); setOpenId(r.id); reload(); } });
   return <>
     <PageHeader title="Проекты" hint="Проект объединяет свои стримы, площадки и правила. Клипы проекта публикуются только в его площадки. Один клип выходит на один аккаунт TikTok один раз; на остальных площадках — не больше заданного лимита и с интервалом."
-      right={<Button variant="primary" icon={<Plus className="size-4" />} loading={busy === "add"} onClick={add}>Новый проект</Button>} />
-    <div className="space-y-5">{data?.map((p) => <ProjectCard key={p.id + ":" + p.name} p={p} presets={presets ?? undefined} onChange={reload} />)}
+      right={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Новый проект</Button>} />
+    <Modal open={open} onClose={() => setOpen(false)} title="Новый проект" wide>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Название"><Input autoFocus value={nf.name} placeholder="например, CS2 Major" onChange={(e) => setNf({ ...nf, name: e.target.value })} /></Field>
+        <Field label="Жанр" hint="Задаёт правила оценки моментов и стиль заголовков"><Select value={nf.genre} onChange={(e) => setNf({ ...nf, genre: e.target.value })}>
+          {Object.entries(presets?.presets ?? {}).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</Select></Field>
+        <Field label="Категория Twitch" hint="Пусто — проект не ищет стримы сам, только по белому списку в нужной категории"><div className="space-y-2"><Input value={nf.game_name} placeholder="например, Counter-Strike" onChange={(e) => setNf({ ...nf, game_name: e.target.value })} /><CategoryCheck game={nf.game_name} language={nf.language} /></div></Field>
+        <div className="space-y-4">
+          <Field label="Язык стримов"><Select value={nf.language} onChange={(e) => setNf({ ...nf, language: e.target.value })}><option value="RU">Русский</option><option value="EN">Английский</option><option value="UK">Украинский</option></Select></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Мин. зрителей"><Input type="number" value={nf.min_viewers} onChange={(e) => setNf({ ...nf, min_viewers: +e.target.value })} /></Field>
+            <Field label="Макс. стримов"><Input type="number" min={1} max={50} value={nf.max_streams} onChange={(e) => setNf({ ...nf, max_streams: +e.target.value })} /></Field>
+          </div>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-muted">Всё остальное (тема, словарь команд и игроков, пороги, хэштеги, цель, расходы) настраивается в карточке проекта после создания.</p>
+      <div className="mt-4 flex justify-end gap-2"><Button variant="ghost" onClick={() => setOpen(false)}>Отмена</Button><Button variant="primary" disabled={!nf.name.trim()} loading={busy === "add"} onClick={create}>Создать проект</Button></div>
+    </Modal>
+    <div className="space-y-5">{data?.map((p) => <ProjectCard key={p.id + ":" + p.name} p={p} presets={presets ?? undefined} startOpen={p.id === openId} onChange={reload} />)}
       {data && !data.length && <Card className="p-8 text-center text-sm text-muted"><Layers className="mx-auto mb-2 size-6" />Проектов нет.</Card>}</div>
   </>;
 }

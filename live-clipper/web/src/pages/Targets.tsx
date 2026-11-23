@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CheckCircle2, Plus, Send, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
-import { KIND_LABEL, ago, api, clock, useApi, type Kind } from "../api";
+import { KIND_LABEL, ago, api, clock, getProject, useApi, type Kind } from "../api";
 import PolicyEditor from "./Policy";
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, PageHeader, Segmented, Select, Textarea, Toggle, cx, useAction } from "../ui";
 
@@ -88,7 +88,7 @@ export default function Targets() {
     right={<div className="flex items-center gap-2">{(bridge.data.bridges?.length ?? 0) > 1
         ? bridge.data.bridges!.map((b) => <Badge key={b.id} tone={b.online ? "ok" : "err"} title={`${b.accounts} аккаунтов`}>{b.id}: {b.online ? "на связи" : "не на связи"}</Badge>)
         : <Badge tone={bridge.data.online ? "ok" : "err"}>{bridge.data.online ? "мост на связи" : "мост не на связи"}</Badge>}
-      <Button size="sm" disabled={!bridge.data.accounts.some((a) => !a.target_id)} onClick={() => run("imp", () => api<{ created: number }>("/api/bridge-import", { body: {} }), "Аккаунты добавлены как площадки (выключены)").then(() => { bridge.reload(); reload(); })}>Добавить все как площадки</Button></div>} />
+      <Button size="sm" disabled={!bridge.data.accounts.some((a) => !a.target_id)} onClick={() => run("imp", () => api<{ created: number }>("/api/bridge-import", { body: getProject() ? { project_id: getProject() } : {} }), "Аккаунты добавлены как площадки (выключены)").then(() => { bridge.reload(); reload(); })}>Добавить все как площадки</Button></div>} />
     <div className="divide-y divide-line">{bridge.data.accounts.map((a) => <div key={a.id} className="flex items-center gap-3 px-4 py-2 text-sm"><span className="font-medium">{a.name || a.id}</span><span className="text-muted">{a.id}</span>
       {a.accountGroup && <Badge>{a.accountGroup}</Badge>}{(bridge.data?.bridges?.length ?? 0) > 1 && a.bridge && <Badge tone="muted" title="Компьютер, на котором работает этот аккаунт">ПК {a.bridge}</Badge>}<span className="flex-1" />{a.status && <Badge tone={/ok|active|ready/i.test(a.status) ? "ok" : "warn"}>{a.status}</Badge>}
       {a.target_id ? <Badge tone="info">площадка создана</Badge> : <Badge>нет площадки</Badge>}</div>)}

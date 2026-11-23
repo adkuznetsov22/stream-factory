@@ -265,7 +265,8 @@ class Publisher:
         prof = self.app.profile(clip["login"])
         name = prof.get("display_name") or clip["login"]
         return publish.build_post(t["kind"], t.get("caption"), clip["meta"] or {}, clip["login"], name,
-                                  list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []))
+                                  list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []),
+                                  self.app.project_ctx(clip.get("project_id"))["topic"])
 
     async def _publish(self, t: dict, pub_id: int, clip_id: int):
         try:

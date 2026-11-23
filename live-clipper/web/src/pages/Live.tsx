@@ -25,7 +25,7 @@ export default function Live() {
   return <>
     <PageHeader title="Эфир" hint="Каждый стрим пишется в буфер на 15 минут. Шкала — сила реакции чата и звука; когда она пересекает пунктир (порог), режется клип. Зелёные точки — уже нарезанные моменты." />
     {s.channels.length === 0 ? <Card><Empty icon={<Radio className="size-8" />} title="Сейчас ничего не пишется">
-      Никто из белого списка не стримит GTA 6, а авто-поиск не нашёл стримов выше порога зрителей. <Link className="text-accent" to="/streamers">Стримеры →</Link></Empty></Card> :
+      Никто из белого списка не стримит нужную категорию, а авто-поиск не нашёл стримов выше порога зрителей. <Link className="text-accent" to="/streamers">Стримеры →</Link></Empty></Card> :
     <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">{s.channels.map((c) => <Card key={c.login} className="overflow-hidden">
       <div className="relative aspect-video cursor-pointer bg-black" onClick={() => setOpen(c.login)}>
         <img src={`/media/preview/${c.login}.jpg?t=${Math.floor(c.preview_at)}`} className="h-full w-full object-cover" onError={(e) => (e.currentTarget.style.opacity = "0")} />

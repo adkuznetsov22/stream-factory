@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Crop, Plus, Search, Trash2 } from "lucide-react";
-import { api, ago, num, useApi } from "../api";
+import { api, ago, getProject, num, useApi } from "../api";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Segmented, Select, useAction } from "../ui";
 import { Tags } from "./Settings";
 
@@ -38,9 +38,11 @@ export default function Streamers() {
   const put = (l: string, body: any, ok?: string) => run(l, () => api(`/api/streamers/${l}`, { method: "PUT", body }), ok).then(reload);
   const rows = (data ?? []).filter((s) => s.list === tab && (!q || s.login.includes(q.toLowerCase()) || s.display_name?.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => +b.live - +a.live || (b.viewers ?? 0) - (a.viewers ?? 0));
+  const projects = useApi<{ id: number; name: string; game_name: string }[]>("/api/projects").data ?? [];
+  const current = projects.find((p) => p.id === (getProject() || projects[0]?.id));
   const count = (l: string) => (data ?? []).filter((s) => s.list === l).length;
   return <>
-    <PageHeader title="Стримеры" hint="Белый список пишется всегда, когда стример в эфире с GTA 6. Авто-поиск подхватывает остальных RU-стримеров выше порога зрителей. Чёрный список не пишется никогда." />
+    <PageHeader title="Стримеры" hint={`Проект «${current?.name ?? "…"}»: белый список пишется, когда стример в эфире в категории «${current?.game_name || "не задана"}». Авто-поиск подхватывает остальных стримеров выше порога зрителей. Чёрный список не пишется никогда. Новые стримеры добавляются в выбранный сверху проект (при «Все проекты» — в первый); один стример принадлежит одному проекту.`} />
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <Segmented value={tab} onChange={setTab} options={[{ value: "white", label: `Белый список ${count("white")}` }, { value: "auto", label: `Найдены авто-поиском ${count("auto")}` }, { value: "black", label: `Чёрный список ${count("black")}` }]} />
       <div className="relative"><Search className="absolute top-2.5 left-2.5 size-4 text-muted" /><Input className="w-56 pl-8" placeholder="поиск" value={q} onChange={(e) => setQ(e.target.value)} /></div>

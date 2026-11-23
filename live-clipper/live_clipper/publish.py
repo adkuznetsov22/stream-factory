@@ -30,7 +30,7 @@ class _Fmt(dict):
         return "{" + key + "}"
 
 
-def build_post(kind: str, template: str | None, meta: dict, login: str, name: str, hashtags: list[str]) -> dict:
+def build_post(kind: str, template: str | None, meta: dict, login: str, name: str, hashtags: list[str], topic: str = "") -> dict:
     tags = list(dict.fromkeys(hashtags))
     caption = (template or CAPTIONS[kind]).format_map(_Fmt(
         title=meta.get("title", ""), description=meta.get("description", ""), streamer=name, login=login,
@@ -40,7 +40,7 @@ def build_post(kind: str, template: str | None, meta: dict, login: str, name: st
     while "\n\n\n" in caption:
         caption = caption.replace("\n\n\n", "\n\n")
     return {"title": meta.get("title", "")[:100], "caption": caption[: LIMITS[kind]],
-            "tags": [t.lstrip("#") for t in tags] + [login, "gta 6"]}
+            "tags": [t.lstrip("#") for t in tags] + [login] + ([topic.lower()] if topic else [])}
 
 
 async def _tg(client: httpx.AsyncClient, cfg: dict, method: str, **kw) -> dict:

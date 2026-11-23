@@ -812,3 +812,39 @@ def test_multi_bridge_and_costs():
 
 
 test_multi_bridge_and_costs()
+
+
+def test_new_project_from_scratch():
+    from live_clipper import publish
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        gta = a.default_project_id
+        r = c.post("/api/projects", json={"name": "CS2", "profile": {"genre": "esports"}}).json()
+        assert r["auto_discover"] is False and r["game_name"] == "", "no category: must not search streams (and must not fall back to the GTA category)"
+        cs = r["id"]
+        assert a.project_settings(store_p := a.store.project(cs)).game_name == ""
+        assert a.project_settings(a.store.project(gta)).game_name == a.s.game_name
+        r2 = c.post("/api/projects", json={"name": "CS3", "game_name": "Counter-Strike"}).json()
+        assert r2["auto_discover"] is True
+        assert a.cfg(cs).hashtags == ["#shorts"], "a new project must not inherit the global #gta6 tags"
+        assert a.cfg(gta).hashtags == a.s.hashtags
+        c.put(f"/api/projects/{cs}", json={"overrides": {"hashtags": ["#cs2"]}})
+        assert a.cfg(cs).hashtags == ["#cs2"]
+        post = publish.build_post("youtube", None, {"title": "t"}, "nick", "Nick", ["#cs2"], "CS2 Major")
+        assert post["tags"] == ["cs2", "nick", "cs2 major"], post["tags"]
+        assert "gta 6" not in publish.build_post("youtube", None, {"title": "t"}, "nick", "Nick", [])["tags"]
+        assert c.get("/api/projects/check-category?game=").status_code in (400, 422)
+        t = a.store.add_target(kind="telegram", name="acc", config={}, project_id=gta)
+        assert c.put(f"/api/accounts/{t}", json={"project_id": cs}).status_code == 200
+        assert a.store.target(t)["project_id"] == cs
+        assert c.put(f"/api/accounts/{t}", json={"project_id": 9999}).status_code == 400
+        cid = a.store.add("buster", 0, 1, 5.0)
+        a.store.add_publication(cid, t)
+        r = c.put(f"/api/accounts/{t}", json={"project_id": gta})
+        assert r.status_code == 409 and "очеред" in r.json()["detail"], r.text
+        assert a.store.target(t)["project_id"] == cs
+        print("ok: new project from scratch")
+
+
+test_new_project_from_scratch()

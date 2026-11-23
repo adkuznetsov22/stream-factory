@@ -197,6 +197,8 @@ class App:
             return hit[1]
         project = self.store.project(pid)
         over = profiles.clean_overrides((project or {}).get("overrides"), LAYOUTS)
+        if pid != self.default_project_id and "hashtags" not in over:
+            over["hashtags"] = ["#shorts"]
         cfg = self.s.model_copy(update=over) if over else self.s
         self._cfg[pid] = (time.time(), cfg)
         return cfg
@@ -224,7 +226,7 @@ class App:
         pid = project["id"]
         profs = [p for p in self.profiles.values() if (p.get("project_id") or self.default_project_id) == pid]
         return self.s.model_copy(update={
-            "game_name": project["game_name"] or self.s.game_name, "language": project["language"] or self.s.language,
+            "game_name": project["game_name"] or (self.s.game_name if pid == self.default_project_id else ""), "language": project["language"] or self.s.language,
             "min_viewers": project["min_viewers"], "max_streams": project["max_streams"],
             "auto_discover": bool(project["auto_discover"]),
             "whitelist": [p["login"] for p in profs if p["list"] == "white"],

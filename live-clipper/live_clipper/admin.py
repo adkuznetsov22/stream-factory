@@ -20,6 +20,7 @@ from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
 from .render import LAYOUTS
 from .store import COST_SQL
 from .titles import make_meta
+from .twitch import category_streams
 
 if TYPE_CHECKING:
     from .app import App
@@ -269,6 +270,12 @@ def create_api(app: "App") -> FastAPI:
             fields["error_streak"] = 0
         if "note" in body:
             fields["note"] = str(body["note"])[:500]
+        if "project_id" in body and int(body["project_id"]) != (store.target(target_id).get("project_id") or app.default_project_id):
+            if not store.project(int(body["project_id"])):
+                raise HTTPException(400, "проект не найден")
+            if store.row("SELECT 1 AS x FROM publications WHERE target_id = ? AND status IN ('queued', 'publishing')", target_id):
+                raise HTTPException(409, "у аккаунта есть публикации в очереди: дождитесь их или отмените, потом переносите в другой проект")
+            fields["project_id"] = int(body["project_id"])
         store.update_target(target_id, **fields)
         return {"ok": True}
 
@@ -878,6 +885,19 @@ def create_api(app: "App") -> FastAPI:
             out["overrides"] = profiles.clean_overrides(body["overrides"], LAYOUTS)
         return out
 
+    @api.get("/api/projects/check-category")
+    async def check_category(game: str, language: str = "RU"):
+        """Is this the exact Twitch category name? Shows who is live there right now (what auto-discovery would see)."""
+        game = game.strip()
+        if not game:
+            raise HTTPException(400, "укажите название категории")
+        try:
+            streams = await category_streams(app.http, game, (language or "RU").upper()[:5], 20)
+        except Exception as e:
+            raise HTTPException(502, f"Twitch не ответил: {str(e)[:120]}")
+        return {"found": bool(streams), "game": streams[0].game if streams else None, "count": len(streams),
+                "streams": [{"login": x.login, "name": x.display_name, "viewers": x.viewers, "title": x.title} for x in streams[:8]]}
+
     @api.get("/api/projects/report")
     def projects_report(days: int = 7, project: int = 0):
         """Goal against fact per project: views, growth over 24 h, posts, AI spend and the price of 1000 views."""
@@ -937,7 +957,7 @@ def create_api(app: "App") -> FastAPI:
         if not fields.get("name"):
             raise HTTPException(400, "укажите название проекта")
         pid = store.add_project(**{"game_name": "", "language": "RU", "min_viewers": 5000, "max_streams": 8,
-                                   "auto_discover": 1, **fields})
+                                   "auto_discover": int(bool(fields.get("game_name"))), **fields})
         app.discovery_kick.set()
         return project_out(store.project(pid))
 
