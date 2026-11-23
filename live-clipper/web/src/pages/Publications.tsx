@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, RotateCcw, Send, Trash2 } from "lucide-react";
-import { KIND_LABEL, ago, api, num, useApi, type Kind } from "../api";
+import { KIND_LABEL, ago, api, getProject, num, useApi, type Kind } from "../api";
 import { Badge, Button, Card, Empty, PageHeader, Select, useAction, type Tone } from "../ui";
 
 const ST: Record<string, [string, Tone]> = { queued: ["в очереди", "warn"], publishing: ["загружается", "info"], done: ["опубликован", "ok"], error: ["ошибка", "err"], deleted: ["удалён с площадки", "muted"] };
@@ -19,7 +19,7 @@ export default function Publications() {
   return <>
 
     <PageHeader title="Публикации" hint="Каждый пост на каждой площадке: статус, ссылка, просмотры. Просмотры обновляются раз в 15 минут для VK и YouTube; Telegram Bot API просмотры не отдаёт."
-      right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setImportOpen(true)}>Импорт просмотров (CSV)</Button>
+      right={<div className="flex gap-2"><a href={`/api/publications/views-template.csv${getProject() ? `?project=${getProject()}` : ""}`} download><Button size="sm" variant="ghost">Скачать список для просмотров</Button></a><Button size="sm" variant="ghost" onClick={() => setImportOpen(true)}>Импорт просмотров (CSV)</Button>
         <Select className="w-44" value={target} onChange={(e) => setTarget(+e.target.value)}><option value={0}>все площадки</option>{targets.data?.targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>
         <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">все статусы</option>{Object.entries(ST).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</Select>
       </div>} />
@@ -55,7 +55,7 @@ export default function Publications() {
     {importOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onClick={() => setImportOpen(false)}>
       <div className="w-full max-w-lg rounded-xl border border-line bg-panel p-5" onClick={(e) => e.stopPropagation()}>
         <h3 className="mb-2 font-semibold">Импорт просмотров из CSV</h3>
-        <p className="mb-3 text-xs text-muted">Одна строка на ролик: <code>ID публикации, просмотры</code> или <code>ссылка на пост, просмотры</code>. ID публикации виден в адресе API, ссылку можно вписать у поста. Подходит для выгрузки из DeadSouls или таблицы.</p>
+        <p className="mb-3 text-xs text-muted">Одна строка на ролик: <code>ID публикации, просмотры</code> или <code>ссылка на пост, просмотры</code>. ID публикации виден в адресе API, ссылку можно вписать у поста. Проще всего: скачайте «список для просмотров», впишите цифры во вторую колонку и вставьте файл сюда целиком.</p>
         <textarea className="mb-3 h-40 w-full rounded-lg border border-line bg-bg p-3 font-mono text-xs" placeholder={"12,1540\nhttps://www.tiktok.com/@acc/video/123,890"} value={csv} onChange={(e) => setCsv(e.target.value)} />
         {importResult && <div className="mb-3 rounded-lg bg-panel2 p-3 text-xs">{importResult.error ? <span className="text-err">{importResult.error}</span>
           : <>Обновлено: {importResult.updated}{importResult.not_found?.length ? <span className="text-warn"> · не найдено: {importResult.not_found.join(", ")}</span> : null}</>}</div>}

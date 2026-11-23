@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, user_login TEXT, action TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts);
+CREATE TABLE IF NOT EXISTS acct_events (
+    id INTEGER PRIMARY KEY, ts REAL, target_id INTEGER, kind TEXT, text TEXT, auto INTEGER DEFAULT 0, action TEXT,
+    applied INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS acct_events_target ON acct_events (target_id, ts);
 CREATE TABLE IF NOT EXISTS pub_stats (pub_id INTEGER, ts REAL, views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER);
 CREATE INDEX IF NOT EXISTS pub_stats_pub ON pub_stats (pub_id, ts);
 CREATE TABLE IF NOT EXISTS projects (
@@ -49,7 +53,8 @@ COLUMNS = {
               "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL", "project_id": "INTEGER"},
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
-                "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0"},
+                "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0",
+                "autonomy": "TEXT DEFAULT 'suggest'"},
     "streamers": {"project_id": "INTEGER"},
     "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},

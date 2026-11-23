@@ -22,6 +22,7 @@ export default function Stats() {
   const [days, setDays] = useState("7");
   const { data } = useApi<S>(`/api/stats?days=${days}`);
   const ins = useApi<{ variants: { key: number; posts: number; avg_views: number }[]; hours: { key: number; posts: number; avg_views: number }[]; samples: number }>("/api/stats/insights");
+  const cal = useApi<{ n: number; correlation: number | null; verdict: string; buckets: { label: string; posts: number; avg_views: number | null }[] }>(`/api/stats/calibration?days=${days === "1" ? 7 : days}`).data;
   const rep = useApi<Report>(`/api/projects/report?days=${days}`).data;
   const t = data?.totals;
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -40,6 +41,13 @@ export default function Stats() {
           <td className="tabular-nums" title={`ИИ: ${num(p.ai_rub)} ₽ ($${p.ai_usd}) · прочие: ${num(p.fixed_rub)} ₽`}>{num(p.total_rub)} ₽{p.ai_budget_day ? <span className={`ml-1 text-xs ${p.ai_day_usd >= p.ai_budget_day ? "text-err" : "text-muted"}`}>сутки ${p.ai_day_usd} из ${p.ai_budget_day}</span> : null}</td>
           <td className="tabular-nums">{p.cost_per_1000_rub != null ? `${num(p.cost_per_1000_rub)} ₽` : <span className="text-muted" title="Нет просмотров">—</span>}</td></tr>)}
           {rep && !rep.projects.length && <tr><td colSpan={9} className="p-6 text-center text-muted">Нет проектов.</td></tr>}</tbody></table></Card>
+    <Card className="mb-5"><CardHeader title="Насколько судья угадывает просмотры" hint="Сравнение оценки ИИ-судьи с тем, сколько просмотров реально набрали посты (старше суток, с внесёнными цифрами). Если связи нет, оценка не помогает отбору, и критерии надо менять в профиле проекта." />
+      <div className="grid gap-3 p-4 sm:grid-cols-4">
+        <div><div className="text-xs text-muted">Постов в выборке</div><div className="text-xl font-semibold tabular-nums">{cal?.n ?? 0}</div></div>
+        <div><div className="text-xs text-muted">Связь оценки и просмотров</div><div className="text-xl font-semibold tabular-nums">{cal?.correlation != null ? cal.correlation : "—"}</div><div className="text-[11px] text-muted">от −1 до 1, хорошо — от 0,3</div></div>
+        {cal?.buckets.map((b) => <div key={b.label}><div className="text-xs text-muted">Оценка судьи {b.label}</div><div className="text-xl font-semibold tabular-nums">{b.avg_views != null ? num(b.avg_views) : "—"}</div><div className="text-[11px] text-muted">средние просмотры, постов: {b.posts}</div></div>)}
+      </div>
+      <div className="border-t border-line px-4 py-2 text-sm text-muted">{cal?.verdict}</div></Card>
     <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Stat label="Клипов собрано" value={num(t?.clips ?? 0)} />
       <Stat label="Опубликовано" value={num(t?.published ?? 0)} sub={`${pct(t?.published ?? 0, t?.clips ?? 0)} от собранных`} tone="ok" />

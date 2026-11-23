@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     video_encoder: str = "libx264"  # libx264 | h264_nvenc
     output_fps: int = 30
     render_concurrency: int = 2
+    render_parallel: int = 1
     font_file: str = "/usr/share/fonts/opentype/montserrat/Montserrat-ExtraBold.otf"
     subtitles: bool = True
     mask_subtitles: bool = True

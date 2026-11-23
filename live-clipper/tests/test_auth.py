@@ -178,7 +178,7 @@ def test_review_expiry_and_stale_queue():
         m = Moment("x", 0, 1, 5.0, 0, 1, [], {})
 
         async def run():
-            a.queue.put_nowait(("new", stale, m, time.time() - s.max_render_queue_sec - 5))
+            a.enqueue(("new", stale, m, time.time() - s.max_render_queue_sec - 5), -m.score)
             w = asyncio.create_task(a.render_worker())
             await asyncio.sleep(0.3)
             w.cancel()
@@ -848,3 +848,87 @@ def test_new_project_from_scratch():
 
 
 test_new_project_from_scratch()
+
+
+def test_account_agent_and_data_loop():
+    import time
+    from live_clipper import accounts
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        now = time.time()
+
+        def account(name, autonomy="suggest", limit=3):
+            t = a.store.add_target(kind="vk", name=name, config={}, daily_limit=limit)
+            a.store.update_target(t, enabled=1, check_ok=1, autonomy=autonomy, acct_state="ready")
+            return t
+
+        def post(t, days_ago, views, virality=None):
+            cid = a.store.add("buster", 0, 1, 5.0)
+            if virality is not None:
+                a.store.update(cid, judge={"virality": virality})
+            p = a.store.add_publication(cid, t)
+            a.store.update_publication(p, status="done", done_at=now - days_ago * 86400)
+            a.store.update_publication(p, views=views)
+            return p
+
+        base = account("base", "observe")
+        for i in range(12):
+            post(base, 2 + i % 10, 1000)
+        x = account("restricted")
+        for d in (13, 12, 11, 10, 9, 5, 3, 2):
+            post(x, d, 20)
+        y = account("declining", "act", limit=3)
+        for d in (13, 12, 11, 10, 9):
+            post(y, d, 1000)
+        for d in (3, 2, 1.5):
+            post(y, d, 150)
+        z = account("strong", "act", limit=2)
+        for d in (10, 9, 6, 5, 4, 3, 2, 1.5):
+            post(z, d, 3000)
+        o = account("observed", "observe")
+        for d in (13, 12, 11, 10, 9, 5, 3, 2):
+            post(o, d, 20)
+
+        view = lambda t: a.account_agent.view(a.store.target(t), now)
+        assert view(x)["label"] == "restricted" and view(y)["label"] == "declining" and view(z)["label"] == "strong", (view(x), view(y), view(z))
+        assert view(a.store.add_target(kind="vk", name="new", config={}))["label"] == "no_data"
+
+        assert a.account_agent.run_once(now) >= 3
+        adv = a.account_agent.open_advice(x)
+        assert len(adv) == 1 and adv[0]["action"]["action"] == "pause", adv
+        assert a.store.target(x)["acct_state"] == "ready", "suggest mode must not act on its own"
+        assert a.store.target(y)["daily_limit"] == 2, "act mode applies the protective limit cut itself"
+        assert a.store.row("SELECT auto FROM acct_events WHERE target_id = ? AND kind = 'limit'", y)["auto"] == 1
+        zadv = a.account_agent.open_advice(z)
+        assert [q["action"]["value"] for q in zadv] == [3] and a.store.target(z)["daily_limit"] == 2, "raising a limit is never automatic"
+        assert not a.account_agent.open_advice(o) and not a.store.rows("SELECT 1 FROM acct_events WHERE target_id = ?", o), "observe mode stays silent"
+        assert a.account_agent.run_once(now) == 0 and len(a.account_agent.open_advice(x)) == 1, "no repeats while advice is open / after a change"
+
+        r = c.post(f"/api/accounts/{x}/advice/{adv[0]['id']}/apply")
+        assert r.status_code == 200 and a.store.target(x)["acct_state"] == "paused"
+        assert c.post(f"/api/accounts/{x}/advice/{adv[0]['id']}/apply").status_code == 404
+        accs = {q["id"]: q for q in c.get("/api/accounts").json()["accounts"]}
+        assert accs[x]["health"]["label"] == "restricted" and accs[y]["health"]["autonomy"] == "act", accs[x]
+        assert c.put(f"/api/accounts/{x}", json={"autonomy": "nope"}).status_code == 400
+        assert c.put(f"/api/accounts/{x}", json={"autonomy": "observe"}).status_code == 200
+        ev = c.get(f"/api/accounts/{x}/events").json()["events"]
+        assert {"advice", "state", "note"} <= {e["kind"] for e in ev}, ev
+
+        # data loop: template for manual entry and calibration of the judge
+        csv_text = c.get("/api/publications/views-template.csv?days=30").content.decode("utf-8-sig")
+        assert csv_text.splitlines()[0].startswith("pub_id;views;account") and len(csv_text.splitlines()) > 20
+        lines = csv_text.splitlines()
+        first_id = int(lines[1].split(";")[0])
+        filled = lines[0] + "\n" + f"{first_id};4242;somebody"
+        assert c.post("/api/publications/import-views", json={"csv": filled}).json()["updated"] == 1
+        assert a.store.row("SELECT views FROM publications WHERE id = ?", first_id)["views"] == 4242
+        for i in range(24):
+            post(base, 2, 100 + i * 100, virality=20 + i * 3)
+        cal = c.get("/api/stats/calibration?days=30").json()
+        assert cal["n"] >= 24 and cal["correlation"] > 0.3 and "хорошо" in cal["verdict"], cal
+        assert [b["posts"] > 0 for b in cal["buckets"]] == [True, True, True], cal
+        print("ok: account agent, data loop")
+
+
+test_account_agent_and_data_loop()

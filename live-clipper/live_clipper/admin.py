@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import policy, profiles
+from .accounts import AUTONOMY
 from .auth import ROLES, SESSION_DAYS, hash_password, make_token, parse_token, verify_password
 from .config import EDITABLE, SECRET_FIELDS
 from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
@@ -255,17 +256,44 @@ def create_api(app: "App") -> FastAPI:
             out.append({"id": t["id"], "name": t["name"], "kind": t["kind"], "project_id": t.get("project_id"), "enabled": t["enabled"],
                         "acct_state": t.get("acct_state") or "new", "note": t.get("note") or "", "error_streak": t.get("error_streak") or 0,
                         "daily_limit": t["daily_limit"], "day": stats["day"], "week": stats["week"], "queued": stats["queued"],
-                        "last": last, "remote_status": (remote or {}).get("status"), "remote_group": (remote or {}).get("accountGroup")})
+                        "last": last, "remote_status": (remote or {}).get("status"), "remote_group": (remote or {}).get("accountGroup"),
+                        "health": app.account_agent.view(t, now), "advice": app.account_agent.open_advice(t["id"])})
         return {"accounts": out}
+
+    @api.get("/api/accounts/{target_id}/events")
+    def account_events(target_id: int):
+        rows = store.rows("SELECT id, ts, kind, text, auto, applied, dismissed FROM acct_events WHERE target_id = ? ORDER BY id DESC LIMIT 40", target_id)
+        return {"events": rows, "health": app.account_agent.view(store.target(target_id) or {"id": target_id})}
+
+    @api.post("/api/accounts/{target_id}/advice/{event_id}/{verb}")
+    def account_advice(target_id: int, event_id: int, verb: str):
+        ev = store.row("SELECT * FROM acct_events WHERE id = ? AND target_id = ? AND kind = 'advice'", event_id, target_id)
+        if not ev or ev["applied"] or ev["dismissed"]:
+            raise HTTPException(404, "совет уже обработан")
+        if verb == "apply":
+            app.account_agent.apply(target_id, json.loads(ev["action"] or "{}"), False, "по совету агента")
+            store.execute("UPDATE acct_events SET applied = 1 WHERE id = ?", event_id)
+        elif verb == "dismiss":
+            store.execute("UPDATE acct_events SET dismissed = 1 WHERE id = ?", event_id)
+        else:
+            raise HTTPException(400, "apply | dismiss")
+        return {"ok": True}
 
     @api.put("/api/accounts/{target_id}")
     def account_update(target_id: int, body: dict = Body()):
         if not store.target(target_id):
             raise HTTPException(404)
         fields = {}
+        if "autonomy" in body:
+            if body["autonomy"] not in AUTONOMY:
+                raise HTTPException(400, "автономность: observe | suggest | act")
+            fields["autonomy"] = body["autonomy"]
+            app.account_agent.event(target_id, "note", f"Уровень автономности агента: {body['autonomy']}")
         if "acct_state" in body:
             if body["acct_state"] not in ("new", "ready", "paused", "limited", "banned"):
                 raise HTTPException(400, "состояние: new | ready | paused | limited | banned")
+            if body["acct_state"] != (store.target(target_id).get("acct_state") or "new"):
+                app.account_agent.event(target_id, "state", f"Состояние изменено вручную: {body['acct_state']}")
             fields["acct_state"] = body["acct_state"]
             fields["error_streak"] = 0
         if "note" in body:
@@ -322,6 +350,59 @@ def create_api(app: "App") -> FastAPI:
         store.update_publication(pub_id, **fields)
         return {"ok": True}
 
+    @api.get("/api/publications/views-template.csv")
+    def views_template(project: int = 0, days: int = 4):
+        """Posts that need view counts: fill the second column and upload the file back through the CSV import."""
+        import csv
+        import io
+
+        rows = store.rows(
+            "SELECT p.id, p.views, p.done_at, p.url, t.name AS account, c.title, c.login FROM publications p JOIN targets t ON t.id = p.target_id "
+            "JOIN clips c ON c.id = p.clip_id WHERE p.status = 'done' AND p.done_at > ? AND t.kind != 'telegram'"
+            + (" AND c.project_id = ?" if project else "") + " ORDER BY p.done_at DESC",
+            time.time() - max(1, min(days, 30)) * 86400, *([project] if project else []))
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["pub_id", "views", "account", "posted_at_msk", "streamer", "title", "url"])
+        for r in rows:
+            w.writerow([r["id"], r["views"] if r["views"] is not None else "", r["account"], time.strftime("%Y-%m-%d %H:%M", time.gmtime(r["done_at"] + 3 * 3600)),
+                        r["login"], r["title"] or "", r["url"] or ""])
+        return StreamingResponse(iter(["\ufeff" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
+                                 headers={"Content-Disposition": 'attachment; filename="views_template.csv"'})
+
+    @api.get("/api/stats/calibration")
+    def stats_calibration(days: int = 30, project: int = 0):
+        """Does the AI judge's score predict real views? Compares the score with what mature posts actually got."""
+        now = time.time()
+        rows = store.rows(
+            "SELECT p.views, c.judge, c.login FROM publications p JOIN clips c ON c.id = p.clip_id WHERE p.status = 'done' AND p.views IS NOT NULL "
+            "AND p.done_at BETWEEN ? AND ? AND c.judge IS NOT NULL" + (" AND c.project_id = ?" if project else ""),
+            now - max(1, min(days, 90)) * 86400, now - 86400, *([project] if project else []))
+        pairs = [(float(r["judge"]["virality"]), r["views"], r["login"]) for r in rows if isinstance(r["judge"], dict) and r["judge"].get("virality") is not None]
+
+        def ranks(xs):
+            order = sorted(range(len(xs)), key=lambda i: xs[i])
+            out = [0.0] * len(xs)
+            for rank, i in enumerate(order):
+                out[i] = rank
+            return out
+
+        corr = None
+        if len(pairs) >= 3:
+            a, b = ranks([p[0] for p in pairs]), ranks([p[1] for p in pairs])
+            ma, mb = sum(a) / len(a), sum(b) / len(b)
+            den = (sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) ** 0.5
+            corr = round(sum((x - ma) * (y - mb) for x, y in zip(a, b)) / den, 2) if den else None
+        buckets = []
+        for label, lo, hi in (("до 40", 0, 40), ("40–60", 40, 60), ("от 60", 60, 101)):
+            xs = [p[1] for p in pairs if lo <= p[0] < hi]
+            buckets.append({"label": label, "posts": len(xs), "avg_views": round(sum(xs) / len(xs)) if xs else None})
+        verdict = ("мало данных: нужно хотя бы 20 постов с просмотрами" if len(pairs) < 20 or corr is None else
+                   "судья хорошо предсказывает просмотры" if corr >= 0.3 else
+                   "связь слабая: пересмотрите критерии судьи в профиле проекта" if corr >= 0.1 else
+                   "судья не предсказывает просмотры: оценка сейчас не помогает отбору")
+        return {"n": len(pairs), "correlation": corr, "buckets": buckets, "verdict": verdict}
+
     @api.post("/api/publications/import-views")
     def import_views(body: dict = Body()):
         """CSV with views: 'pub_id,views' or 'url,views' (one per line, header allowed)."""
@@ -329,7 +410,9 @@ def create_api(app: "App") -> FastAPI:
         import io
 
         updated, not_found = 0, []
-        for row in csv.reader(io.StringIO(body.get("csv") or "")):
+        text = body.get("csv") or ""
+        head = text.splitlines()[0] if text.strip() else ""
+        for row in csv.reader(io.StringIO(text), delimiter=";" if head.count(";") > head.count(",") else ","):
             if len(row) < 2 or not row[1].strip().isdigit():
                 continue
             key, views = row[0].strip(), int(row[1])

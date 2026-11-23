@@ -27,6 +27,7 @@ from .publisher import Publisher
 from .render import LAYOUTS, RenderSpec, Transcriber, cut_source, grab_frame, render_clip
 from .store import COST_SQL, Store
 from . import profiles
+from .accounts import AccountAgent
 from .titles import make_meta
 from .twitch import LiveStream, live_users
 
@@ -80,7 +81,9 @@ class App:
         self.channels: dict[str, Channel] = {}
         self._cfg: dict = {}
         self._spent: dict = {}
-        self.queue: asyncio.Queue[tuple] = asyncio.Queue()
+        self.queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
+        self._seq = 0
+        self.render_sem = asyncio.Semaphore(max(1, s.render_parallel))
         self.rendering: set[int] = set()
         s.data_dir.mkdir(parents=True, exist_ok=True)
         self.secret = load_secret(s.data_dir, s.secret_key)
@@ -98,6 +101,7 @@ class App:
             "GTA 6", s.game_name, s.language, s.min_viewers, s.max_streams, s.auto_discover)
         self.reload_profiles()
         self.publisher = Publisher(self)
+        self.account_agent = AccountAgent(self)
         self.monitor = Monitor(self)
         self.brain = Brain(self)
         self.publisher.seed_targets()
@@ -300,9 +304,14 @@ class App:
                           project_id=(ch.project_id if ch else None) or self.default_project_id)
         if not manual:
             self._dedup(clip_id, m)
-        self.queue.put_nowait(("new", clip_id, m, time.time()))
+        self.enqueue(("new", clip_id, m, time.time()), -1e9 if manual else -m.score)
         log.info("момент #%d %s балл=%.1f%s", clip_id, m.login, m.score, " (вручную)" if manual else "")
         return clip_id
+
+    def enqueue(self, item: tuple, priority: float):
+        """Strongest moments are processed first; a clip somebody is waiting for goes ahead of all."""
+        self._seq += 1
+        self.queue.put_nowait((priority, self._seq, item))
 
     def manual_clip(self, login: str, seconds: float) -> int:
         ch = self.channels.get(login)
@@ -316,7 +325,7 @@ class App:
 
     def rerender(self, clip_id: int, edit: dict):
         self.store.update(clip_id, status="rendering", edit=edit, updated_at=time.time())
-        self.queue.put_nowait(("edit", clip_id, None, time.time()))
+        self.enqueue(("edit", clip_id, None, time.time()), -1e9)
 
     async def detect_loop(self):
         while True:
@@ -330,7 +339,7 @@ class App:
 
     async def render_worker(self):
         while True:
-            kind, clip_id, m, queued_at = await self.queue.get()
+            _, _, (kind, clip_id, m, queued_at) = await self.queue.get()
             if kind == "new" and time.time() - queued_at > self.s.max_render_queue_sec:
                 self.store.update(clip_id, status="expired", error="момент устарел в очереди рендера, клип не собирался")
                 log.info("клип #%d пропущен: ждал рендер %.0f с", clip_id, time.time() - queued_at)
@@ -392,8 +401,8 @@ class App:
             self.store.update(clip_id, status="expired", error=f"почти без речи ({len(transcript.split())} слов): не интересно без комментариев")
             return
         st = ch.stream
-        meta = await make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx)
-        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": meta["overlay"],
+        meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
+        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "",
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]
@@ -406,7 +415,11 @@ class App:
         no_judge = self.over_ai_budget(pid)
         if no_judge:
             log.warning("[%s] дневной лимит ИИ проекта исчерпан: клип #%d без оценки судьи", m.login, clip_id)
-        verdict = None if no_judge else await safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx)
+        judge_task = None if no_judge else asyncio.create_task(
+            safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx))
+        meta = await meta_task
+        edit["overlay"] = meta["overlay"]
+        verdict = await judge_task if judge_task else None
         t["judged"] = time.time()
         if verdict:
             safety = merge_safety(safety, verdict)
@@ -426,7 +439,8 @@ class App:
         if skip:
             self.store.update(clip_id, status="expired", error=skip, title=meta["title"], meta=meta, transcript=transcript, updated_at=time.time())
             return
-        video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
+        async with self.render_sem:
+            video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
         t["rendered"] = time.time()
         if edit.get("blur"):
             safety["blur_check"] = await safe_verify_clean(self.http, self.s, video)
@@ -497,7 +511,8 @@ class App:
             e["subs_range"] = [e["trim_start"], e["trim_end"]]
             self.store.update(clip_id, subs=lines, edit=e)
             c = self.store.clip(clip_id)
-        await render_clip(self.s, Path(c["src_path"]).parent, self.spec(c))
+        async with self.render_sem:
+            await render_clip(self.s, Path(c["src_path"]).parent, self.spec(c))
         status = "published" if self.store.row(
             "SELECT 1 FROM publications WHERE clip_id = ? AND status = 'done'", clip_id) else "ready"
         self.store.update(clip_id, status=status, version=(c["version"] or 1) + 1, updated_at=time.time(), error=None)
@@ -569,7 +584,7 @@ class App:
         ch = self.channels[login] = Channel(st, self)
         await asyncio.sleep(record_seconds)
         clip_id = self.manual_clip(login, clip_seconds)
-        _, _, m, t = self.queue.get_nowait()
+        _, _, (_, _, m, t) = self.queue.get_nowait()
         await self.process(clip_id, m, t)
         await ch.stop()
         print(json.dumps(self.store.clip(clip_id), ensure_ascii=False, indent=2))

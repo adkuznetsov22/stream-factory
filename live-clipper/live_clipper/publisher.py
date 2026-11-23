@@ -218,6 +218,7 @@ class Publisher:
         fields = {"error_streak": streak}
         if streak >= AUTO_PAUSE_ERRORS and t.get("acct_state") not in BLOCKED_STATES:
             fields["acct_state"] = "paused"
+            self.app.account_agent.event(target_id, "state", f"Автопауза: {streak} ошибок публикации подряд ({(error or '')[:160]})", True)
             self.app.monitor.alert(f"pause:{target_id}", f"Аккаунт «{t['name']}» поставлен на паузу: {streak} ошибок подряд ({(error or '')[:200]})")
         self.store.update_target(target_id, **fields)
 
@@ -242,12 +243,16 @@ class Publisher:
         for p in self.store.rows("SELECT id FROM publications WHERE status = 'publishing'"):
             self.store.update_publication(p["id"], status="error", error="прервано перезапуском")
         last_check = 0.0
+        last_agent = time.time()
         while True:
             try:
                 self.tick()
                 if time.time() - last_check > 60:
                     last_check = time.time()
                     self.check_bridge_alive()
+                    if time.time() - last_agent > 3600:
+                        last_agent = time.time()
+                        self.app.account_agent.run_once()
             except Exception:
                 log.exception("publish loop failed")
             await asyncio.sleep(3)
