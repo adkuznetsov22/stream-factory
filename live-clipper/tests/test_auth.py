@@ -1257,3 +1257,30 @@ def test_interrupted_clips_are_recovered_on_start():
 
 
 test_interrupted_clips_are_recovered_on_start()
+
+
+def test_foreign_words_dropped_and_title_retry():
+    import asyncio
+    from live_clipper import render as R, titles
+    from live_clipper.config import Settings
+    words = [(0, .3, "Due"), (.3, .6, "to"), (.6, .9, "NAVI"), (.9, 1.2, "привет"), (1.2, 1.5, "2K"), (1.5, 1.8, "gta,"), (1.8, 2.1, "extent")]
+    kept = [w[2] for w in R.drop_foreign(words, {"navi", "gta"})]
+    assert kept == ["NAVI", "привет", "2K", "gta,"], kept
+
+    class Resp:
+        def __init__(self, text): self.text = text
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": self.text}}], "usage": {"cost": 0.001}}
+
+    class Client:
+        def __init__(self): self.calls = 0
+        async def post(self, *a, **k):
+            self.calls += 1
+            return Resp('{"overlay": "Битый, "json"') if self.calls == 1 else Resp('{"overlay": "Вот это поворот", "title": "Хороший заголовок", "description": "Описание"}')
+    c = Client()
+    meta = asyncio.run(titles.make_meta(c, Settings(openrouter_api_key="k"), "x", "Nick", "стрим", "речь", []))
+    assert c.calls == 2 and meta["title"] == "Хороший заголовок" and meta["overlay"] == "Вот это поворот" and meta["cost"] == 0.002, (c.calls, meta)
+    print("ok: foreign words, title retry")
+
+
+test_foreign_words_dropped_and_title_retry()

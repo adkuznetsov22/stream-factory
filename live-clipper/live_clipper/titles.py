@@ -103,30 +103,29 @@ async def make_meta(client: httpx.AsyncClient, s: Settings, login: str, name: st
     cost = None
     meta = fallback(name, transcript, ctx["topic"])
     if s.openrouter_api_key:
-        try:
-            r = await client.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
-                json={
-                    "model": s.openrouter_model,
-                    "messages": [{"role": "user", "content": PROMPT.format(
-                        name=name, stream_title=stream_title, transcript=transcript[:1500] or "-",
-                        chat=" | ".join(chat[:40])[:1500] or "-", topic=ctx["topic"], audience=ctx["audience"], titles=ctx["titles"],
-                        glossary=f" Имена, команды и термины (пиши точно): {ctx['glossary']}." if ctx["glossary"] else "",
-                        knowledge=(f"\nФакты о теме (не придумывай ничего сверх них и сверх речи в клипе):\n{ctx['knowledge']}\n") if ctx.get("knowledge") else "",
-                    )}],
-                    "temperature": 0.8,
-                },
-                timeout=20,
-            )
-            r.raise_for_status()
-            body = r.json()
-            cost = (body.get("usage") or {}).get("cost")
-            content = body["choices"][0]["message"]["content"]
-            data = json.loads(re.search(r"\{.*\}", content, re.S).group(0))
-            meta.update({k: str(v) for k, v in data.items() if k in meta and v})
-        except Exception:
-            log.exception("llm title failed, using fallback")
+        prompt = PROMPT.format(
+            name=name, stream_title=stream_title, transcript=transcript[:1500] or "-",
+            chat=" | ".join(chat[:40])[:1500] or "-", topic=ctx["topic"], audience=ctx["audience"], titles=ctx["titles"],
+            glossary=f" Имена, команды и термины (пиши точно): {ctx['glossary']}." if ctx["glossary"] else "",
+            knowledge=(f"\nФакты о теме (не придумывай ничего сверх них и сверх речи в клипе):\n{ctx['knowledge']}\n") if ctx.get("knowledge") else "")
+        for attempt in range(2):
+            try:
+                r = await client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
+                    json={"model": s.openrouter_model, "messages": [{"role": "user", "content": prompt}],
+                          "temperature": 0.8 if attempt == 0 else 0.3, "response_format": {"type": "json_object"}},
+                    timeout=25,
+                )
+                r.raise_for_status()
+                body = r.json()
+                cost = (cost or 0) + ((body.get("usage") or {}).get("cost") or 0)
+                content = body["choices"][0]["message"]["content"]
+                data = json.loads(re.search(r"\{.*\}", content, re.S).group(0))
+                meta.update({k: str(v) for k, v in data.items() if k in meta and v})
+                break
+            except Exception:
+                log.warning("заголовок от ИИ не получился (попытка %d)", attempt + 1, exc_info=attempt == 1)
     meta = {k: clean(v) for k, v in meta.items()}
     meta["title"] = meta["title"][:95]
     if cost:

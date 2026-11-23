@@ -102,14 +102,20 @@ class Transcriber:
             vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 300, "threshold": 0.4})
         return [(w.start, w.end, w.word.strip()) for seg in segments for w in (seg.words or []) if w.word.strip()]
 
-    async def lines(self, src: Path, t0: float, t1: float, prompt: str = "") -> list[dict]:
+    async def lines(self, src: Path, t0: float, t1: float, prompt: str = "", allowed: set[str] | None = None) -> list[dict]:
         """Subtitle lines (<=3 words) for src[t0:t1], timestamps in src time."""
         wav = src.parent / "audio.wav"
         await run_ffmpeg(["-ss", f"{t0:.2f}", "-t", f"{t1 - t0:.2f}", "-i", src.name, "-vn", "-ac", "1", "-ar", "16000",
                           wav.name], src.parent)
         words = await asyncio.to_thread(self.words, wav, prompt)
         wav.unlink(missing_ok=True)
-        return group_lines([(a + t0, b + t0, w) for a, b, w in words])
+        return group_lines([(a + t0, b + t0, w) for a, b, w in drop_foreign(words, allowed or set())])
+
+
+def drop_foreign(words: list[tuple[float, float, str]], allowed: set[str]) -> list[tuple[float, float, str]]:
+    """Speech recognition invents English words over game music and noise: keep Russian words, numbers and known names only."""
+    keep = lambda w: bool(re.search(r"[а-яёА-ЯЁ]", w)) or w[:1].isdigit() or not re.search(r"[A-Za-z]", w) or w.strip(".,!?:;\"'()").lower() in allowed
+    return [x for x in words if keep(x[2])]
 
 
 def group_lines(words: list[tuple[float, float, str]]) -> list[dict]:

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import logging
 import secrets
 import shutil
@@ -479,7 +480,8 @@ class App:
         await self.ensure_facecam(m.login, src, (trim[0] + trim[1]) / 2)
         st0 = ch.stream
         hint = f"{st0.title}. " + ", ".join(ctx["glossary"].split(", ")[:40]) if ctx["glossary"] else (st0.title or "")
-        lines = await self.transcriber.lines(src, *trim, prompt=hint) if self.s.subtitles else []
+        allowed = {w.lower() for w in re.findall(r"[A-Za-z0-9.+-]+", ctx["glossary"] + " " + (st0.title or "") + " gta ps5 fps dlss pc vi")}
+        lines = await self.transcriber.lines(src, *trim, prompt=hint, allowed=allowed) if self.s.subtitles else []
         lines, sub_cost = await correct_lines(self.http, self.s, lines, st0.title, ctx["topic"], ctx["glossary"])
         transcript = " ".join(ln["text"] for ln in lines)
         t["transcribed"] = time.time()
