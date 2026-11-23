@@ -1125,3 +1125,33 @@ def test_black_frames_detected_and_avoided():
 
 
 test_black_frames_detected_and_avoided()
+
+
+def test_auto_facecam_probe():
+    import asyncio
+    import time
+    from live_clipper import app as app_mod, facecam
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        calls = []
+
+        async def fake_grab(src, out, width=960, at=0.0):
+            calls.append(at)
+            out.write_bytes(b"x")
+        app_mod.grab_frame = fake_grab
+        facecam.detect_facecam = lambda image: [0.0, 0.0, 0.2, 0.2]
+        src = Path(tmp) / "src.ts"
+        src.write_bytes(b"s")
+        asyncio.run(a.ensure_facecam("nick", src, 12.0))
+        p = a.store.streamer("nick")
+        assert p["facecam"] == [0.0, 0.0, 0.2, 0.2] and p["layout"] == "facecam" and calls == [12.0], (p, calls)
+        asyncio.run(a.ensure_facecam("nick", src, 12.0))
+        assert calls == [12.0], "known webcam: no second probe"
+        facecam.detect_facecam = lambda image: None
+        asyncio.run(a.ensure_facecam("other", src, 5.0))
+        asyncio.run(a.ensure_facecam("other", src, 5.0))
+        assert calls == [12.0, 5.0] and not (a.store.streamer("other") or {}).get("facecam"), "not found: probed once, retried only after a week"
+        print("ok: auto facecam probe")
+
+
+test_auto_facecam_probe()

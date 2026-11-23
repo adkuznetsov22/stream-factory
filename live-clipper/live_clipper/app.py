@@ -136,6 +136,29 @@ class App:
             self.store.upsert_streamer(login, facecam=rect, layout="facecam")
         self.store.set_settings({"_streamers_migrated": True})
 
+    async def ensure_facecam(self, login: str, src: Path, at: float):
+        """Without a marked webcam the layout shows slivers of it at the frame edges: find it once a week from a real frame."""
+        if self.profile(login).get("facecam"):
+            return
+        probes = self.store.get_settings().get("_facecam_probe") or {}
+        if time.time() - probes.get(login, 0) < 7 * 86400:
+            return
+        probes[login] = time.time()
+        self.store.set_settings({"_facecam_probe": probes})
+        try:
+            from .facecam import detect_facecam
+            frame = src.parent / "probe.jpg"
+            await grab_frame(src, frame, 960, at)
+            rect = await asyncio.to_thread(detect_facecam, frame)
+            frame.unlink(missing_ok=True)
+        except Exception:
+            log.warning("поиск вебки %s не удался", login, exc_info=True)
+            return
+        if rect:
+            self.store.upsert_streamer(login, facecam=rect, layout="facecam")
+            self.reload_profiles()
+            log.info("вебка %s найдена автоматически: %s", login, rect)
+
     def reload_profiles(self):
         self.profiles = {p["login"]: p for p in self.store.streamers()}
         self.s.whitelist = [k for k, p in self.profiles.items() if p["list"] == "white"]
@@ -442,6 +465,7 @@ class App:
                 return
             else:
                 notes["black_kept"] = "в записи есть чёрный экран, но клип ручной: оставлен как есть"
+        await self.ensure_facecam(m.login, src, (trim[0] + trim[1]) / 2)
         lines = await self.transcriber.lines(src, *trim) if self.s.subtitles else []
         transcript = " ".join(ln["text"] for ln in lines)
         t["transcribed"] = time.time()
