@@ -118,7 +118,9 @@ def test_titles():
     assert t["overlay"][-1] not in "чьи", t
     assert "раздеваться" not in t["overlay"].lower()
     assert t["overlay"][0].isupper()
-    assert fallback("X", "")["overlay"] == "X в GTA 6"
+    assert fallback("X", "", "GTA 6")["overlay"] == "X в GTA 6"
+    assert fallback("X", "", "CS2 Major")["title"].startswith("X в CS2 Major")
+    assert fallback("X", "")["overlay"] == "X"
     print("ok: titles")
 
 
