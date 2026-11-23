@@ -13,6 +13,8 @@ if ssh "$HOST" "cd $APP_DIR && $COMPOSE ps --status running -q clipper | grep -q
   echo "→ бэкап базы перед выкладкой"
   ssh "$HOST" "cd $APP_DIR && $COMPOSE exec -T clipper python -m live_clipper backup"
 fi
+echo "→ проверка интерфейса (правила хуков React)"
+(cd web && npm run --silent lint) || { echo "✘ линтер интерфейса нашёл ошибки: выкладка остановлена"; exit 1; }
 echo "→ копирование кода"
 rsync -az --delete \
   --exclude '.venv' --exclude 'data' --exclude '.env' --exclude '.env.*' --exclude 'node_modules' --exclude 'web/node_modules' \
@@ -23,7 +25,7 @@ ssh "$HOST" "cd $APP_DIR && $COMPOSE up -d --build"
 echo "→ ожидание готовности"
 for i in $(seq 1 40); do
   state=$(ssh "$HOST" "cd $APP_DIR && docker inspect --format '{{.State.Health.Status}}' \$($COMPOSE ps -q clipper)" 2>/dev/null || echo starting)
-  [ "$state" = healthy ] && { echo "✔ сервис работает"; ssh "$HOST" "cd $APP_DIR && $COMPOSE ps"; exit 0; }
+  [ "$state" = healthy ] && { echo "✔ сервис работает"; ssh "$HOST" "cd $APP_DIR && $COMPOSE ps"; python3 deploy/smoke.py || { echo "✘ smoke-проверка провалена: сервис запущен, но часть панели не работает"; exit 2; }; exit 0; }
   sleep 5
 done
 echo "✘ сервис не стал healthy за 200 с. Логи: ssh $HOST 'cd $APP_DIR && $COMPOSE logs --tail=100 clipper'"; exit 1
