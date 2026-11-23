@@ -173,6 +173,10 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
             <Card className="p-3"><div className="text-xs text-muted">Всплеск чата</div><div className="text-xl font-semibold">{r.chat ?? "—"}</div><div className="text-[11px] text-muted">{r.chat_msgs ?? 0} сообщений за пик</div></Card>
             <Card className="p-3"><div className="text-xs text-muted">Всплеск звука</div><div className="text-xl font-semibold">{r.audio ?? "—"}</div><div className="text-[11px] text-muted">крик, смех, взрыв</div></Card>
             <Card className="p-3"><div className="text-xs text-muted">Порог</div><div className="text-xl font-semibold">{r.threshold ?? "—"}</div><div className="text-[11px] text-muted">итог ★ {c.score.toFixed(1)}</div></Card></div>}
+          {r.critic && <Card className="p-3"><div className="flex items-center gap-2 text-sm font-semibold">Критик готового ролика
+            <Badge tone={r.critic.score >= 4 ? "ok" : r.critic.score >= 3 ? "warn" : "err"}>{r.critic.score} из 5</Badge></div>
+            {(r.critic.issues ?? []).length > 0 ? <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-muted">{r.critic.issues.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul> : <div className="mt-1 text-xs text-muted">Замечаний нет.</div>}
+            {r.critic.overlay_fix && !r.critic.overlay_ok && <div className="mt-2 text-xs">Предложенная плашка: <b>{r.critic.overlay_fix}</b> (поменять можно на вкладке «Монтаж»)</div>}</Card>}
           {(r.emotes ?? []).length > 0 && <div className="flex flex-wrap gap-1.5">{r.emotes.map(([e, n]: [string, number]) => <Badge key={e} tone="accent">{e} ×{n}</Badge>)}</div>}
           {(r.chat_sample ?? []).length > 0 && <div><div className="mb-1 text-xs text-muted">Чат в момент пика</div>
             <div className="max-h-64 space-y-0.5 overflow-y-auto rounded-lg bg-bg p-3 text-xs">{r.chat_sample.map((m: string, i: number) => <div key={i}>{m}</div>)}</div></div>}

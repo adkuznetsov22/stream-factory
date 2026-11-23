@@ -1201,3 +1201,39 @@ def test_subtitles_mute_overlap_and_correction():
 
 
 test_subtitles_mute_overlap_and_correction()
+
+
+def test_clip_critic_parsing_and_failures():
+    import asyncio
+    from live_clipper import critic
+    from live_clipper.config import Settings
+
+    async def fake_frames(video, duration, n=6):
+        return ["QUJD"] * 3
+    critic._frames = fake_frames
+
+    class Resp:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": json.dumps(self.data)}}], "usage": {"cost": 0.003}}
+
+    class Client:
+        def __init__(self, data): self.data, self.sent = data, None
+        async def post(self, url, **kw):
+            self.sent = kw["json"]["messages"][0]["content"]
+            if self.data == "boom":
+                raise RuntimeError("down")
+            return Resp(self.data)
+    s = Settings(openrouter_api_key="k")
+    c = Client({"score": 7, "issues": ["плашка корявая", "x" * 500], "overlay_ok": False, "overlay_fix": "Задержали без шанса на побег и ещё длинный хвост" * 2})
+    r = asyncio.run(critic.critique(c, s, Path("v.mp4"), 30.0, "Задержана и не выйти", [{"text": "привет"}, {"text": "мир"}]))
+    assert r["score"] == 5.0 and r["overlay_ok"] is False and len(r["overlay_fix"]) <= 40 and len(r["issues"][1]) <= 160 and r["cost"] == 0.003, r
+    assert "Задержана и не выйти" in c.sent[0]["text"] and "привет | мир" in c.sent[0]["text"] and len(c.sent) == 4, "frames and texts reach the model"
+    assert asyncio.run(critic.critique(Client("boom"), s, Path("v.mp4"), 30.0, "x", [])) is None, "a down critic never blocks a clip"
+    assert asyncio.run(critic.critique(Client({"score": 3}), Settings(openrouter_api_key="k", critic=False), Path("v.mp4"), 30.0, "x", [])) is None
+    low = asyncio.run(critic.critique(Client({"score": 0.2, "issues": []}), s, Path("v.mp4"), 30.0, "x", []))
+    assert low["score"] == 1.0 and low["overlay_ok"] is True
+    print("ok: clip critic")
+
+
+test_clip_critic_parsing_and_failures()

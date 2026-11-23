@@ -28,6 +28,7 @@ from .render import LAYOUTS, RenderSpec, profanity_mutes, Transcriber, cut_sourc
 from .store import COST_SQL, Store
 from . import profiles
 from .accounts import AccountAgent
+from .critic import critique
 from .quality import black_spans, black_total, clean_window
 from .titles import make_meta
 from .subs import correct_lines
@@ -530,6 +531,16 @@ class App:
                 return
             notes["black_final"] = f"в ролике есть чёрные кадры ({final_black:.1f} с)"
         t["checked"] = time.time()
+        crit = await critique(self.http, self.s, video, edit["trim_end"] - edit["trim_start"], edit.get("overlay", ""), lines)
+        if crit:
+            notes["critic"] = {k: crit[k] for k in ("score", "issues", "overlay_ok", "overlay_fix")}
+            if crit["cost"]:
+                meta["cost_critic"] = crit["cost"]
+            if crit["score"] < self.s.critic_min_score and not row["manual"]:
+                self.store.update(clip_id, status="expired", meta=meta, title=meta["title"], error=f"критик ролика: {crit['score']:.0f} из 5. " + "; ".join(crit["issues"])[:300],
+                                  reasons={**(self.store.clip(clip_id)["reasons"] or {}), **notes})
+                return
+        t["critiqued"] = time.time()
         if edit.get("blur"):
             safety["blur_check"] = await safe_verify_clean(self.http, self.s, video)
             self.store.update(clip_id, safety=safety)

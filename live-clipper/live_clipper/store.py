@@ -79,7 +79,7 @@ def _decode(row: dict) -> dict:
 
 
 # AI spend of a clip: judge plus title generation, in USD as reported by the provider
-COST_SQL = "(COALESCE(CAST(json_extract(judge, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_en') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_sub') AS REAL), 0))"
+COST_SQL = "(COALESCE(CAST(json_extract(judge, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_en') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_sub') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_critic') AS REAL), 0))"
 SECRET_SETTINGS = {"openai_api_key", "openrouter_api_key"}
 
 

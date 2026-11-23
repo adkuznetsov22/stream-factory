@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     whisper_cpu_threads: int = 2
     whisper_beam: int = 5
     subs_correction: bool = True
+    critic: bool = True
+    critic_min_score: float = 3.0
 
     # Titles
     openrouter_api_key: str | None = None
