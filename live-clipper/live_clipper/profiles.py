@@ -37,6 +37,7 @@ def normalize(raw) -> dict:
     out = {"genre": raw.get("genre") if raw.get("genre") in PRESETS else "gaming"}
     for k in PROFILE_TEXT:
         out[k] = str(raw.get(k) or "").strip()[:600]
+    out["knowledge"] = str(raw.get("knowledge") or "").strip()[:9000]
     gl = raw.get("glossary") or []
     gl = gl if isinstance(gl, list) else str(gl).split(",")
     out["glossary"] = list(dict.fromkeys(str(x).strip()[:40] for x in gl if str(x).strip()))[:300]
@@ -64,6 +65,7 @@ def context(project: dict | None) -> dict:
         "safety_note": safety,
         "judge_notes": prof["judge_notes"],
         "glossary": ", ".join(prof["glossary"]),
+        "knowledge": prof["knowledge"],
         "want_context": prof["genre"] == "esports",
     }
 

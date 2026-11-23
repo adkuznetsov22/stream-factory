@@ -10,7 +10,7 @@ from .config import Settings
 log = logging.getLogger(__name__)
 
 PROMPT = """Ты делаешь вирусные шортсы по теме «{topic}» из стримов для {audience}.
-Что цепляет в заголовках этого проекта: {titles}.{glossary}
+Что цепляет в заголовках этого проекта: {titles}.{glossary}{knowledge}
 Стример: {name}. Название стрима: {stream_title}
 Речь в клипе: {transcript}
 Реакция чата: {chat}
@@ -113,6 +113,7 @@ async def make_meta(client: httpx.AsyncClient, s: Settings, login: str, name: st
                         name=name, stream_title=stream_title, transcript=transcript[:1500] or "-",
                         chat=" | ".join(chat[:40])[:1500] or "-", topic=ctx["topic"], audience=ctx["audience"], titles=ctx["titles"],
                         glossary=f" Имена, команды и термины (пиши точно): {ctx['glossary']}." if ctx["glossary"] else "",
+                        knowledge=(f"\nФакты о теме (не придумывай ничего сверх них и сверх речи в клипе):\n{ctx['knowledge']}\n") if ctx.get("knowledge") else "",
                     )}],
                     "temperature": 0.8,
                 },

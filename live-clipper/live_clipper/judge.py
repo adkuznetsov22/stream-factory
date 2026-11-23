@@ -25,7 +25,7 @@ PROMPT = """Ты — редактор вирусных Shorts/Reels/Клипов
 Чат в момент пика (выборка):
 {chat}
 
-Что в этом проекте считается сильным моментом: {moments}.{glossary}{judge_notes}
+Что в этом проекте считается сильным моментом: {moments}.{glossary}{judge_notes}{knowledge}
 Оцени строго и честно. Большинство кандидатов — проходные (виральность 20–50). 80+ только если момент реально
 могли бы переслать друзьям: есть завязка и развязка, понятно без контекста стрима, сильная реакция или неожиданность.
 
@@ -82,6 +82,21 @@ def _json(text: str) -> dict:
     return json.loads(m.group(0)) if m else {}
 
 
+def build_prompt(n_frames: int, seconds: float, name: str, stream_title: str, viewer_titles: list[str], speech: str, chat: list[str], ctx: dict) -> str:
+    return PROMPT.format(
+        n=n_frames, step=seconds / max(n_frames, 1), name=name, stream_title=stream_title or "",
+        viewer=f"\nЗрители уже нарезали этот момент на Twitch: {'; '.join(viewer_titles)}" if viewer_titles else "",
+        speech=speech[:3000], chat="\n".join(chat[-40:])[:2500] or "(нет)",
+        topic=ctx["topic"], audience=ctx["audience"], moments=ctx["moments"], safety_note=ctx["safety_note"],
+        context_field=('\n "context": "если на кадрах ЧИТАЕТСЯ счёт, команды или стадия турнира — строка до 40 символов вроде «NAVI vs FaZe · 12:10». '
+                       'Только то, что реально видно, ничего не выдумывай; иначе пустая строка",') if ctx.get("want_context") else "",
+        glossary=f"\nИмена, команды и термины проекта (пиши их точно): {ctx['glossary']}." if ctx["glossary"] else "",
+        judge_notes=f"\nДополнительно от владельца проекта: {ctx['judge_notes']}" if ctx["judge_notes"] else "",
+        knowledge=(f"\n\nБАЗА ЗНАНИЙ ПРОЕКТА (факты о теме: опирайся на них при оценке и заголовках, ничего не придумывай сверх них и сверх того, что видно и слышно):\n{ctx['knowledge']}\n") if ctx.get("knowledge") else "",
+        cats=", ".join(f"{k} ({v})" for k, v in CATEGORIES.items()),
+        themes=", ".join(f'"{k}": 0-1' for k in THEMES))
+
+
 async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1: float, name: str, stream_title: str,
                 lines: list[dict], chat: list[str], viewer_titles: list[str], ctx: dict | None = None) -> dict | None:
     ctx = ctx or profiles.context(None)
@@ -90,17 +105,7 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     imgs = await frames(src, t0, t1)
     grid = await grid_frame(src, (t0 + t1) / 2)
     speech = "\n".join(f"[{ln['start'] - t0:.0f}s] {ln['text']}" for ln in lines if t0 - 1 <= ln["start"] <= t1) or "(речи нет)"
-    prompt = PROMPT.format(
-        n=len(imgs), step=(t1 - t0) / max(len(imgs), 1), name=name, stream_title=stream_title or "",
-        viewer=f"\nЗрители уже нарезали этот момент на Twitch: {'; '.join(viewer_titles)}" if viewer_titles else "",
-        speech=speech[:3000], chat="\n".join(chat[-40:])[:2500] or "(нет)",
-        topic=ctx["topic"], audience=ctx["audience"], moments=ctx["moments"], safety_note=ctx["safety_note"],
-        context_field=('\n "context": "если на кадрах ЧИТАЕТСЯ счёт, команды или стадия турнира — строка до 40 символов вроде «NAVI vs FaZe · 12:10». '
-                       'Только то, что реально видно, ничего не выдумывай; иначе пустая строка",') if ctx.get("want_context") else "",
-        glossary=f"\nИмена, команды и термины проекта (пиши их точно): {ctx['glossary']}." if ctx["glossary"] else "",
-        judge_notes=f"\nДополнительно от владельца проекта: {ctx['judge_notes']}" if ctx["judge_notes"] else "",
-        cats=", ".join(f"{k} ({v})" for k, v in CATEGORIES.items()),
-        themes=", ".join(f'"{k}": 0-1' for k in THEMES))
+    prompt = build_prompt(len(imgs), t1 - t0, name, stream_title, viewer_titles, speech, chat, ctx)
     content = [{"type": "text", "text": prompt}] + [
         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b}"}} for b in imgs + ([grid] if grid else [])]
     url, key, model = _endpoint(s)

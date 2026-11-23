@@ -3,7 +3,7 @@ import { Layers, Plus, Trash2, X } from "lucide-react";
 import { api, num, setProject, getProject, useApi } from "../api";
 import { Badge, Button, Card, Field, Input, Modal, PageHeader, Segmented, Select, Textarea, Toggle, useAction } from "../ui";
 
-type Profile = { genre: string; topic: string; moments: string; titles: string; judge_notes: string; safety_notes: string; glossary: string[] };
+type Profile = { knowledge: string; genre: string; topic: string; moments: string; titles: string; judge_notes: string; safety_notes: string; glossary: string[] };
 type Presets = { presets: Record<string, { label: string; moments: string; titles: string }>; defaults: Record<string, any> };
 type P = { modes?: { manual: number; auto: number }; client_name: string | null; report_token: string | null; fixed_cost_month: number | null; goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
 
@@ -89,6 +89,7 @@ function ProjectCard({ p, presets, onChange, startOpen }: { p: P; presets?: Pres
           <Field label="Что считается сильным моментом" hint={`Пусто — правила жанра: ${preset?.moments ?? ""}`}><Textarea rows={3} value={pr.moments} onChange={(e) => setPr("moments", e.target.value)} /></Field>
           <Field label="Стиль заголовков" hint={`Пусто — правила жанра: ${preset?.titles ?? ""}`}><Textarea rows={3} value={pr.titles} onChange={(e) => setPr("titles", e.target.value)} /></Field>
           <Field label="Имена, команды, термины" hint="Судья и заголовки будут писать их точно: ники игроков, названия команд, стадии турнира"><Words plain value={pr.glossary} onChange={(v) => setPr("glossary", v)} /></Field>
+          <Field label="База знаний проекта" hint={`Факты о теме: события, команды, сюжеты, термины, что заходит. Подаётся судье и заголовкам вместе с каждым клипом, поэтому длинный текст стоит денег (${pr.knowledge.length} из 9000 знаков)`} className="sm:col-span-2"><Textarea rows={12} value={pr.knowledge} onChange={(e) => setPr("knowledge", e.target.value)} /></Field>
           <Field label="Дополнительно судье" hint="Любые правила проекта: что любит аудитория, чего не публиковать"><Textarea rows={3} value={pr.judge_notes} onChange={(e) => setPr("judge_notes", e.target.value)} /></Field>
         </div>
         <div>

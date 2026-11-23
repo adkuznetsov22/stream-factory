@@ -1085,3 +1085,20 @@ def test_project_publish_mode_switch():
 
 
 test_project_publish_mode_switch()
+
+
+def test_project_knowledge_reaches_prompts():
+    from live_clipper import judge, profiles, titles
+    big = "факт " * 3000
+    ctx = profiles.context({"profile": {"genre": "esports", "knowledge": big, "glossary": ["GOSH", "GOSH", "s1mple"]}})
+    assert len(ctx["knowledge"]) == 9000 and ctx["glossary"] == "GOSH, s1mple", "knowledge is capped, glossary has no repeats"
+    ctx["knowledge"] = "BC.Game играет как GOSH"
+    p = judge.build_prompt(8, 40.0, "nick", "title", [], "речь", ["чат"], ctx)
+    assert "БАЗА ЗНАНИЙ ПРОЕКТА" in p and "BC.Game играет как GOSH" in p and '"context"' in p, p[:300]
+    plain = judge.build_prompt(8, 40.0, "nick", "title", [], "речь", ["чат"], profiles.context(None))
+    assert "БАЗА ЗНАНИЙ" not in plain and '"context"' not in plain
+    assert "{knowledge}" in titles.PROMPT
+    print("ok: project knowledge in prompts")
+
+
+test_project_knowledge_reaches_prompts()
