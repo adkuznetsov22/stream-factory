@@ -329,14 +329,14 @@ async def build_cold_open(clip_dir: Path, spec: RenderSpec) -> RenderSpec | None
     d, main = b - a, spec.trim_end - spec.trim_start
     try:
         t0, t1 = spec.trim_start, spec.trim_end
-        graph = ("[0:v]setpts=PTS-STARTPTS,split=2[v0][v1];[0:a]asetpts=PTS-STARTPTS,asplit=2[a0][a1];"
-                 f"[v0]trim=start={a:.2f}:end={b:.2f},setpts=PTS-STARTPTS[tv];[a0]atrim=start={a:.2f}:end={b:.2f},asetpts=PTS-STARTPTS[ta];"
-                 f"[v1]trim=start={t0:.2f}:end={t1:.2f},setpts=PTS-STARTPTS[mv];[a1]atrim=start={t0:.2f}:end={t1:.2f},asetpts=PTS-STARTPTS[ma];"
-                 "[tv][ta][mv][ma]concat=n=2:v=1:a=1[v][a]")
-        await run_ffmpeg(["-i", "src.ts", "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-                          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "cold.ts"], clip_dir)
+        # two seeks into the same file instead of split+trim: trimming a late segment made ffmpeg hold every earlier frame in memory
+        graph = ("[0:v]setpts=PTS-STARTPTS[v0];[0:a]asetpts=PTS-STARTPTS[a0];[1:v]setpts=PTS-STARTPTS[v1];[1:a]asetpts=PTS-STARTPTS[a1];"
+                 "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]")
+        await run_ffmpeg(["-ss", f"{a:.2f}", "-t", f"{d:.2f}", "-i", "src.ts", "-ss", f"{t0:.2f}", "-t", f"{t1 - t0:.2f}", "-i", "src.ts",
+                          "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+                          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "-ar", "48000", "cold.ts"], clip_dir)
     except Exception:
-        log.warning("холодный старт не собрался, клип без него")
+        log.warning("холодный старт не собрался, клип без него", exc_info=True)
         return None
 
     def shift(ln: dict, base: float, lo: float, hi: float) -> dict | None:

@@ -1335,3 +1335,25 @@ def test_crop_window_avoids_webcam_and_judge_picks_teaser():
 
 
 test_crop_window_avoids_webcam_and_judge_picks_teaser()
+
+
+def test_cold_open_joins_teaser_and_clip_without_buffering():
+    import asyncio
+    import subprocess
+    from live_clipper import render as R
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:d=30:r=30", "-f", "lavfi", "-i", "sine=f=440:d=30",
+                        "-c:v", "libx264", "-g", "30", "-c:a", "aac", "-shortest", str(d / "src.ts")], check=True)
+        spec = R.RenderSpec(trim_start=5.0, trim_end=25.0, overlay="x", credit="c", teaser=[20.0, 23.0], lines=[{"start": 21.0, "end": 22.0, "text": "a"}, {"start": 6.0, "end": 7.0, "text": "b"}])
+        cold = asyncio.run(R.build_cold_open(d, spec))
+        assert cold is not None and cold.cut_at == 3.0 and abs(cold.trim_end - 23.0) < 1e-6, cold
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(d / "cold.ts")], capture_output=True, text=True).stdout)
+        assert 22.5 < dur < 23.6, dur
+        streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(d / "cold.ts")], capture_output=True, text=True).stdout.split()
+        assert set(streams) == {"audio", "video"}, streams
+        assert [(ln["text"], ln["start"]) for ln in cold.lines] == [("a", 1.0), ("a", 19.0), ("b", 4.0)], cold.lines
+        print("ok: cold open without buffering")
+
+
+test_cold_open_joins_teaser_and_clip_without_buffering()
