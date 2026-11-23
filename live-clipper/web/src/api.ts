@@ -8,7 +8,7 @@ export const onUnauthorized = (fn: Listener) => { unauthorized.add(fn); return (
 let currentProject = Number(localStorage.getItem("lc_project") || 0);
 export const getProject = () => currentProject;
 export const setProject = (id: number) => { currentProject = id; localStorage.setItem("lc_project", String(id)); };
-const SCOPED = /^\/api\/(clips|targets|streamers|publications)(\?|$)/;
+const SCOPED = /^\/api\/(clips|targets|streamers|publications|accounts|stats\/insights|projects\/report)(\?|$)/;
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");

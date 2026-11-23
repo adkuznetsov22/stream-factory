@@ -10,15 +10,36 @@ type S = {
   top: { id: number; url: string; views: number; clip_id: number; login: string; title: string; kind: Kind }[];
 };
 
+type Report = { usd_rub: number; projects: { id: number; name: string; goal_views_day: number | null; ai_budget_day: number | null; clips: number; published: number; posts: number; posts_with_views: number;
+  views: number; avg_views: number | null; gain_24h: number; goal_pct: number | null; ai_usd: number; ai_rub: number; ai_day_usd: number; cost_per_1000_rub: number | null; daily: { day: string; posts: number; views: number }[] }[] };
+
+function Bars({ rows }: { rows: { day: string; views: number }[] }) {
+  const max = Math.max(...rows.map((r) => r.views), 1);
+  return <div className="flex h-8 items-end gap-0.5">{rows.slice(-14).map((r) => <div key={r.day} title={`${r.day}: ${num(r.views)} просмотров`} className="w-2 rounded-sm bg-accent/60" style={{ height: `${Math.max(8, (r.views / max) * 100)}%` }} />)}</div>;
+}
+
 export default function Stats() {
   const [days, setDays] = useState("7");
   const { data } = useApi<S>(`/api/stats?days=${days}`);
   const ins = useApi<{ variants: { key: number; posts: number; avg_views: number }[]; hours: { key: number; posts: number; avg_views: number }[]; samples: number }>("/api/stats/insights");
+  const rep = useApi<Report>(`/api/projects/report?days=${days}`).data;
   const t = data?.totals;
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
   return <>
     <PageHeader title="Статистика" hint="Сколько клипов собрано, сколько из них дошло до публикации и какие просмотры набрали. Просмотры подтягиваются из VK и YouTube раз в 15 минут."
       right={<Segmented value={days} onChange={setDays} options={[{ value: "1", label: "сутки" }, { value: "7", label: "7 дней" }, { value: "30", label: "30 дней" }]} />} />
+    <Card className="mb-5 overflow-x-auto"><CardHeader title="Цели проектов: план и факт" hint="Факт за сутки — прирост просмотров постов за последние 24 часа. Расход считается только по ИИ-судье, без сервера и аккаунтов. Просмотры TikTok нужно вносить в «Публикациях»: сам DeadSouls их не отдаёт." />
+      <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Проект</th><th>Цель в сутки</th><th>Факт за 24 ч</th><th>Постов</th><th>Просмотры</th><th>На пост</th><th>Динамика</th><th>Расход ИИ</th><th>1000 просмотров</th></tr></thead>
+        <tbody>{rep?.projects.map((p) => <tr key={p.id} className="border-t border-line">
+          <td className="px-4 py-2 font-medium">{p.name}</td>
+          <td>{p.goal_views_day ? num(p.goal_views_day) : <span className="text-muted" title="Задайте цель в «Проектах»">не задана</span>}</td>
+          <td><span className="tabular-nums font-semibold">{num(p.gain_24h)}</span>{p.goal_pct != null && <span className={`ml-2 text-xs ${p.goal_pct >= 100 ? "text-ok" : p.goal_pct >= 50 ? "text-warn" : "text-err"}`}>{p.goal_pct}%</span>}</td>
+          <td className="tabular-nums">{p.posts}{p.posts_with_views < p.posts && <span className="ml-1 text-xs text-muted" title="Постов, по которым нет просмотров">({p.posts - p.posts_with_views} без цифр)</span>}</td>
+          <td className="tabular-nums">{num(p.views)}</td><td className="tabular-nums">{num(p.avg_views)}</td>
+          <td><Bars rows={p.daily} /></td>
+          <td className="tabular-nums" title={`$${p.ai_usd}`}>{num(p.ai_rub)} ₽{p.ai_budget_day ? <span className={`ml-1 text-xs ${p.ai_day_usd >= p.ai_budget_day ? "text-err" : "text-muted"}`}>сутки ${p.ai_day_usd} из ${p.ai_budget_day}</span> : null}</td>
+          <td className="tabular-nums">{p.cost_per_1000_rub != null ? `${num(p.cost_per_1000_rub)} ₽` : <span className="text-muted" title="Нет просмотров">—</span>}</td></tr>)}
+          {rep && !rep.projects.length && <tr><td colSpan={9} className="p-6 text-center text-muted">Нет проектов.</td></tr>}</tbody></table></Card>
     <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Stat label="Клипов собрано" value={num(t?.clips ?? 0)} />
       <Stat label="Опубликовано" value={num(t?.published ?? 0)} sub={`${pct(t?.published ?? 0, t?.clips ?? 0)} от собранных`} tone="ok" />

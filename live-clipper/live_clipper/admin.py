@@ -216,12 +216,12 @@ def create_api(app: "App") -> FastAPI:
         return {"ok": True}
 
     @api.get("/api/accounts")
-    def accounts():
+    def accounts(project: int = 0):
         """Every account (publishing target) with its lifecycle state and recent activity, in one table."""
         now = time.time()
         ds = {str(a.get("id")): a for a in (kv_get("_bridge_state") or {}).get("accounts", [])}
         out = []
-        for t in store.targets():
+        for t in store.targets(project_id=project):
             stats = store.row("SELECT COALESCE(SUM(status = 'done' AND done_at > ?), 0) AS day, COALESCE(SUM(status = 'done' AND done_at > ?), 0) AS week, "
                               "COALESCE(SUM(status = 'queued'), 0) AS queued FROM publications WHERE target_id = ?", now - 86400, now - 7 * 86400, t["id"])
             last = store.row("SELECT status, url, error, done_at FROM publications WHERE target_id = ? AND status IN ('done', 'error') "
@@ -766,10 +766,12 @@ def create_api(app: "App") -> FastAPI:
         return {"ok": True}
 
     @api.get("/api/stats/insights")
-    def stats_insights(days: int = 30):
+    def stats_insights(days: int = 30, project: int = 0):
         """What actually works: views by headline variant and by posting hour (Moscow time)."""
         since = time.time() - max(1, min(days, 90)) * 86400
-        rows = store.rows("SELECT variant, done_at, views FROM publications WHERE status = 'done' AND views IS NOT NULL AND done_at > ?", since)
+        rows = store.rows("SELECT p.variant, p.done_at, p.views FROM publications p JOIN clips c ON c.id = p.clip_id "
+                          "WHERE p.status = 'done' AND p.views IS NOT NULL AND p.done_at > ?" + (" AND c.project_id = ?" if project else ""),
+                          since, *([project] if project else []))
         variants: dict = {}
         hours: dict = {}
         for r in rows:
@@ -838,11 +840,56 @@ def create_api(app: "App") -> FastAPI:
                 out[k] = max(lo, min(int(body[k]), hi))
         if "auto_discover" in body:
             out["auto_discover"] = int(bool(body["auto_discover"]))
+        if "goal_views_day" in body:
+            out["goal_views_day"] = max(0, int(body["goal_views_day"] or 0)) or None
+        if "ai_budget_day" in body:
+            out["ai_budget_day"] = max(0.0, float(body["ai_budget_day"] or 0)) or None
         if "profile" in body:
             out["profile"] = profiles.normalize(body["profile"])
         if "overrides" in body:
             out["overrides"] = profiles.clean_overrides(body["overrides"], LAYOUTS)
         return out
+
+    @api.get("/api/projects/report")
+    def projects_report(days: int = 7, project: int = 0):
+        """Goal against fact per project: views, growth over 24 h, posts, AI spend and the price of 1000 views."""
+        days = max(1, min(days, 90))
+        now = time.time()
+        since = now - days * 86400
+        rate = app.s.usd_rub
+        out = []
+        for p in store.projects():
+            if project and p["id"] != project:
+                continue
+            pid, dflt = p["id"], app.default_project_id
+            c = store.row("SELECT COUNT(*) AS clips, COALESCE(SUM(status = 'ready'), 0) AS ready, COALESCE(SUM(status = 'published'), 0) AS published "
+                          "FROM clips WHERE COALESCE(project_id, ?) = ? AND created_at > ?", dflt, pid, since)
+            posts = store.rows(
+                "SELECT p.id, p.views, p.done_at, "
+                "(SELECT views FROM pub_stats s WHERE s.pub_id = p.id ORDER BY ts DESC LIMIT 1) AS cur, "
+                "COALESCE((SELECT views FROM pub_stats s WHERE s.pub_id = p.id AND ts <= ? ORDER BY ts DESC LIMIT 1), 0) AS base "
+                "FROM publications p JOIN clips c ON c.id = p.clip_id "
+                "WHERE p.status = 'done' AND COALESCE(c.project_id, ?) = ? AND p.done_at > ?", now - 86400, dflt, pid, since)
+            with_views = [x for x in posts if x["views"] is not None]
+            views = sum(x["views"] for x in with_views)
+            gain = sum(max((x["cur"] if x["cur"] is not None else x["views"]) - x["base"], 0) for x in with_views)
+            usd = store.row("SELECT COALESCE(SUM(CAST(json_extract(judge, '$.cost') AS REAL)), 0) AS usd FROM clips "
+                            "WHERE judge IS NOT NULL AND COALESCE(project_id, ?) = ? AND created_at > ?", dflt, pid, since)["usd"]
+            daily: dict = {}
+            for x in posts:
+                d = time.strftime("%m-%d", time.gmtime((x["done_at"] or 0) + 3 * 3600))
+                row = daily.setdefault(d, {"day": d, "posts": 0, "views": 0})
+                row["posts"] += 1
+                row["views"] += x["views"] or 0
+            goal = p.get("goal_views_day")
+            out.append({"id": pid, "name": p["name"], "days": days, "goal_views_day": goal, "ai_budget_day": p.get("ai_budget_day"),
+                        **c, "posts": len(posts), "posts_with_views": len(with_views), "views": views,
+                        "avg_views": round(views / len(with_views)) if with_views else None, "gain_24h": gain,
+                        "goal_pct": round(gain / goal * 100) if goal else None,
+                        "ai_usd": round(usd, 3), "ai_rub": round(usd * rate), "ai_day_usd": round(app.ai_spent_day(pid), 3),
+                        "cost_per_1000_rub": round(usd * rate / (views / 1000), 1) if views else None,
+                        "daily": sorted(daily.values(), key=lambda r: r["day"])})
+        return {"days": days, "usd_rub": rate, "projects": out}
 
     @api.get("/api/project-presets")
     async def project_presets():
@@ -869,6 +916,7 @@ def create_api(app: "App") -> FastAPI:
             raise HTTPException(404, "проект не найден")
         store.update_project(project_id, **project_fields(body))
         app._cfg.clear()
+        app._spent.clear()
         app.discovery_kick.set()
         return project_out(store.project(project_id))
 

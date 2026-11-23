@@ -79,6 +79,7 @@ class App:
         self.s = s
         self.channels: dict[str, Channel] = {}
         self._cfg: dict = {}
+        self._spent: dict = {}
         self.queue: asyncio.Queue[tuple] = asyncio.Queue()
         self.rendering: set[int] = set()
         s.data_dir.mkdir(parents=True, exist_ok=True)
@@ -199,6 +200,22 @@ class App:
         cfg = self.s.model_copy(update=over) if over else self.s
         self._cfg[pid] = (time.time(), cfg)
         return cfg
+
+    def ai_spent_day(self, project_id) -> float:
+        """USD the AI judge cost this project over the last 24 hours (cached for a minute)."""
+        pid = project_id or self.default_project_id
+        hit = self._spent.get(pid)
+        if hit and time.time() - hit[0] < 60:
+            return hit[1]
+        usd = self.store.row(
+            "SELECT COALESCE(SUM(CAST(json_extract(judge, '$.cost') AS REAL)), 0) AS usd FROM clips "
+            "WHERE judge IS NOT NULL AND COALESCE(project_id, ?) = ? AND created_at > ?", self.default_project_id, pid, time.time() - 86400)["usd"]
+        self._spent[pid] = (time.time(), usd)
+        return usd
+
+    def over_ai_budget(self, project_id) -> bool:
+        budget = (self.store.project(project_id or self.default_project_id) or {}).get("ai_budget_day")
+        return bool(budget) and self.ai_spent_day(project_id) >= budget
 
     def project_ctx(self, project_id) -> dict:
         return profiles.context(self.store.project(project_id or self.default_project_id))
@@ -384,7 +401,10 @@ class App:
             edit["teaser"] = [round(top - 1.0, 2), round(top + 2.0, 2)]
         titles = [r["title"] for r in self.store.rows("SELECT title FROM viewer_clips WHERE clip_id = ?", clip_id)]
         safety = heuristic_safety(transcript, m.chat, titles)
-        verdict = await safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx)
+        no_judge = self.over_ai_budget(pid)
+        if no_judge:
+            log.warning("[%s] дневной лимит ИИ проекта исчерпан: клип #%d без оценки судьи", m.login, clip_id)
+        verdict = None if no_judge else await safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx)
         t["judged"] = time.time()
         if verdict:
             safety = merge_safety(safety, verdict)
@@ -414,7 +434,8 @@ class App:
             json.dumps({**meta, "moment": asdict(m), "transcript": transcript}, ensure_ascii=False, indent=2))
         timings = {k: round(v - m.end, 1) for k, v in t.items()}
         timings["ready"] = round(time.time() - m.end, 1)
-        reasons = {**(self.store.clip(clip_id)["reasons"] or {}), "hype": hype}
+        reasons = {**(self.store.clip(clip_id)["reasons"] or {}), "hype": hype,
+                   **({"no_judge": "дневной лимит ИИ проекта исчерпан: клип без оценки судьи, публикуйте вручную"} if no_judge else {})}
         status, note = "ready", None
         virality = (verdict or {}).get("virality")
         if virality is not None and virality < cfg.auto_skip_virality and not self.store.clip(clip_id)["manual"]:

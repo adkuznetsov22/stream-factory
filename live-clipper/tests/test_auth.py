@@ -701,3 +701,57 @@ def test_project_profile_and_overrides():
 
 
 test_project_profile_and_overrides()
+
+
+def test_project_report_budget_and_scope():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        gta = a.default_project_id
+        cs = c.post("/api/projects", json={"name": "CS"}).json()["id"]
+        r = c.put(f"/api/projects/{cs}", json={"goal_views_day": 5000, "ai_budget_day": 0.05}).json()
+        assert r["goal_views_day"] == 5000 and r["ai_budget_day"] == 0.05, r
+        t_cs = a.store.add_target(kind="telegram", name="cs-ch", config={}, project_id=cs)
+        t_gta = a.store.add_target(kind="telegram", name="gta-ch", config={}, project_id=gta)
+        now = time.time()
+
+        def post(project, target, views, hours_ago, cost):
+            cid = a.store.add("buster", 0, 1, 5.0)
+            a.store.update(cid, project_id=project, judge={"virality": 60, "cost": cost}, created_at=now - hours_ago * 3600)
+            pid = a.store.add_publication(cid, target)
+            a.store.update_publication(pid, status="done", done_at=now - hours_ago * 3600)
+            if views is not None:
+                a.store.update_publication(pid, views=views)
+            return pid
+
+        old = post(cs, t_cs, 1000, 30, 0.02)
+        a.store.execute("UPDATE pub_stats SET ts = ? WHERE pub_id = ?", now - 26 * 3600, old)
+        a.store.update_publication(old, views=1600)
+        post(cs, t_cs, 400, 2, 0.02)
+        post(gta, t_gta, 9000, 3, 0.5)
+        rep = c.get(f"/api/projects/report?days=7&project={cs}").json()
+        assert len(rep["projects"]) == 1
+        p = rep["projects"][0]
+        assert p["posts"] == 2 and p["views"] == 2000 and p["avg_views"] == 1000, p
+        assert p["gain_24h"] == 600 + 400, p
+        assert p["goal_pct"] == 20, p
+        assert p["ai_usd"] == 0.04 and p["ai_rub"] == round(0.04 * a.s.usd_rub), p
+        assert p["cost_per_1000_rub"] == round(0.04 * a.s.usd_rub / 2, 1), p
+        both = c.get("/api/projects/report").json()["projects"]
+        assert {x["id"] for x in both} == {gta, cs}
+        assert not a.over_ai_budget(cs)
+        a.store.update_publication(old, views=1700)
+        post(cs, t_cs, 10, 1, 0.04)
+        a._spent.clear()
+        assert a.over_ai_budget(cs), a.ai_spent_day(cs)
+        assert not a.over_ai_budget(gta)
+        accs = c.get(f"/api/accounts?project={cs}").json()["accounts"]
+        assert [x["name"] for x in accs] == ["cs-ch"], accs
+        ins = c.get(f"/api/stats/insights?project={cs}").json()
+        assert ins["samples"] == 3, ins
+        assert c.get("/api/stats/insights").json()["samples"] == 4
+        print("ok: project report, AI budget, scope")
+
+
+test_project_report_budget_and_scope()

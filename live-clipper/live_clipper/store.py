@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, user_login TEXT, action TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts);
+CREATE TABLE IF NOT EXISTS pub_stats (pub_id INTEGER, ts REAL, views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER);
+CREATE INDEX IF NOT EXISTS pub_stats_pub ON pub_stats (pub_id, ts);
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY, name TEXT, game_name TEXT, language TEXT DEFAULT 'RU', min_viewers INTEGER DEFAULT 5000,
     max_streams INTEGER DEFAULT 8, auto_discover INTEGER DEFAULT 1, created_at REAL);
@@ -49,7 +51,7 @@ COLUMNS = {
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0"},
     "streamers": {"project_id": "INTEGER"},
-    "projects": {"profile": "TEXT", "overrides": "TEXT"},
+    "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
@@ -290,6 +292,17 @@ class Store:
 
     def update_publication(self, pub_id: int, **fields):
         self._update("publications", pub_id, fields)
+        if fields.get("views") is not None:
+            self.snapshot(pub_id, fields["views"])
+
+    def snapshot(self, pub_id: int, views: int, likes=None, comments=None, shares=None):
+        """A point of the views curve: kept when the number changed or the last point is an hour old."""
+        now = time.time()
+        last = self.row("SELECT ts, views FROM pub_stats WHERE pub_id = ? ORDER BY ts DESC LIMIT 1", pub_id)
+        if last and last["views"] == views and now - last["ts"] < 3300:
+            return
+        self.execute("INSERT INTO pub_stats (pub_id, ts, views, likes, comments, shares) VALUES (?, ?, ?, ?, ?, ?)",
+                     pub_id, now, int(views), likes, comments, shares)
 
     def publications(self, clip_ids: list[int]) -> list[dict]:
         if not clip_ids:
