@@ -106,6 +106,7 @@ def run_job(job: dict) -> dict:
         if state["status"] == "done":
             return {"ok": True, "url": None, "job_id": created["id"]}
         if state["status"] in ("failed", "cancelled"):
+            print("   ответ DeadSouls по задаче:", json.dumps(state, ensure_ascii=False)[:1500])
             return {"ok": False, "job_id": created["id"],
                     "error": f"{state['status']}: {state.get('errorCode') or ''} {state.get('error') or ''}".strip()}
         time.sleep(10)
