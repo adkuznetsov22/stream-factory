@@ -1284,3 +1284,26 @@ def test_foreign_words_dropped_and_title_retry():
 
 
 test_foreign_words_dropped_and_title_retry()
+
+
+def test_shorts_tag_not_duplicated_and_critic_runs_later():
+    import asyncio
+    from live_clipper import app as app_mod, publish
+    post = publish.build_post("youtube", None, {"title": "t", "description": "d"}, "nick", "Nick", ["#gta6", "#shorts"])
+    assert post["caption"].count("#shorts") == 1, post["caption"]
+    assert publish.build_post("youtube", None, {"title": "t", "description": "d"}, "nick", "Nick", ["#gta6"])["caption"].count("#shorts") == 1
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        cid = a.store.add("x", 0, 1, 5.0)
+        a.store.update(cid, status="ready", reasons={"hype": []}, meta={"title": "T"})
+
+        async def fake_critique(client, s, video, duration, overlay, lines):
+            return {"score": 4.0, "issues": ["ок"], "overlay_ok": True, "overlay_fix": "", "cost": 0.001}
+        app_mod.critique = fake_critique
+        asyncio.run(a._critic_later(cid, Path("v.mp4"), 30.0, "o", []))
+        row = a.store.clip(cid)
+        assert row["reasons"]["critic"]["score"] == 4.0 and row["reasons"]["hype"] == [] and row["meta"]["cost_critic"] == 0.001 and row["status"] == "ready"
+        print("ok: shorts tag, late critic")
+
+
+test_shorts_tag_not_duplicated_and_critic_runs_later()

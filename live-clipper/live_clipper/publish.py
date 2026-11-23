@@ -1,4 +1,5 @@
 """Platform publishers. Each takes a target config dict (credentials) and a post dict, returns url + remote ids."""
+import re
 import logging
 from pathlib import Path
 
@@ -36,6 +37,7 @@ def build_post(kind: str, template: str | None, meta: dict, login: str, name: st
         title=meta.get("title", ""), description=meta.get("description", ""), streamer=name, login=login,
         link=f"https://twitch.tv/{login}", hashtags=" ".join(tags),
     ))
+    caption = re.sub(r"(#shorts)(\s+#shorts)+", r"\1", caption, flags=re.IGNORECASE)
     caption = "\n".join(line.rstrip() for line in caption.strip().splitlines())
     while "\n\n\n" in caption:
         caption = caption.replace("\n\n\n", "\n\n")

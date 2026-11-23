@@ -351,6 +351,16 @@ class App:
         self._seq += 1
         self.queue.put_nowait((priority, self._seq, item))
 
+    async def _critic_later(self, clip_id: int, video: Path, duration: float, overlay: str, lines: list[dict]):
+        """Advisory critic runs after the clip is ready: it must not delay the clip by its own 10-15 seconds."""
+        crit = await critique(self.http, self.s, video, duration, overlay, lines)
+        c = self.store.clip(clip_id)
+        if not crit or not c:
+            return
+        reasons = {**(c["reasons"] or {}), "critic": {k: crit[k] for k in ("score", "issues", "overlay_ok", "overlay_fix")}}
+        meta = {**(c["meta"] or {}), "cost_critic": crit["cost"]} if crit["cost"] else c["meta"]
+        self.store.update(clip_id, reasons=reasons, meta=meta)
+
     def request_en(self, clip_id: int):
         """Queue the English rendition of a clip (once); it is built only when an English account is about to post it."""
         if clip_id not in self.en_pending:
@@ -542,15 +552,19 @@ class App:
                 return
             notes["black_final"] = f"в ролике есть чёрные кадры ({final_black:.1f} с)"
         t["checked"] = time.time()
-        crit = await critique(self.http, self.s, video, edit["trim_end"] - edit["trim_start"], edit.get("overlay", ""), lines)
-        if crit:
-            notes["critic"] = {k: crit[k] for k in ("score", "issues", "overlay_ok", "overlay_fix")}
-            if crit["cost"]:
-                meta["cost_critic"] = crit["cost"]
-            if crit["score"] < self.s.critic_min_score and not row["manual"]:
-                self.store.update(clip_id, status="expired", meta=meta, title=meta["title"], error=f"критик ролика: {crit['score']:.0f} из 5. " + "; ".join(crit["issues"])[:300],
-                                  reasons={**(self.store.clip(clip_id)["reasons"] or {}), **notes})
-                return
+        crit_args = (video, edit["trim_end"] - edit["trim_start"], edit.get("overlay", ""), lines)
+        if self.s.critic_min_score > 0:
+            crit = await critique(self.http, self.s, *crit_args)
+            if crit:
+                notes["critic"] = {k: crit[k] for k in ("score", "issues", "overlay_ok", "overlay_fix")}
+                if crit["cost"]:
+                    meta["cost_critic"] = crit["cost"]
+                if crit["score"] < self.s.critic_min_score and not row["manual"]:
+                    self.store.update(clip_id, status="expired", meta=meta, title=meta["title"], error=f"критик ролика: {crit['score']:.0f} из 5. " + "; ".join(crit["issues"])[:300],
+                                      reasons={**(self.store.clip(clip_id)["reasons"] or {}), **notes})
+                    return
+        else:
+            asyncio.create_task(self._critic_later(clip_id, *crit_args))
         t["critiqued"] = time.time()
         if edit.get("blur"):
             safety["blur_check"] = await safe_verify_clean(self.http, self.s, video)
