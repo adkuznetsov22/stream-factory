@@ -29,6 +29,7 @@ from .store import COST_SQL, Store
 from . import profiles
 from .accounts import AccountAgent
 from .titles import make_meta
+from .translate import translate
 from .twitch import LiveStream, live_users
 
 log = logging.getLogger(__name__)
@@ -81,6 +82,7 @@ class App:
         self.channels: dict[str, Channel] = {}
         self._cfg: dict = {}
         self._spent: dict = {}
+        self.en_pending: set[int] = set()
         self.queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
         self._seq = 0
         self.render_sem = asyncio.Semaphore(max(1, s.render_parallel))
@@ -313,6 +315,37 @@ class App:
         self._seq += 1
         self.queue.put_nowait((priority, self._seq, item))
 
+    def request_en(self, clip_id: int):
+        """Queue the English rendition of a clip (once); it is built only when an English account is about to post it."""
+        if clip_id not in self.en_pending:
+            self.en_pending.add(clip_id)
+            self.enqueue(("en", clip_id, None, time.time()), -1e8)
+
+    async def process_en(self, clip_id: int):
+        import dataclasses
+        c = self.store.clip(clip_id)
+        meta = dict(c["meta"] or {})
+        src = Path(c["src_path"]) if c["src_path"] else None
+        try:
+            if not src or not src.exists():
+                raise RuntimeError("исходник клипа уже удалён: английскую версию собрать нельзя")
+            tr = await translate(self.http, self.s, meta, c["subs"] or [], self.project_ctx(c.get("project_id"))["glossary"])
+            meta["en"] = {"title": tr["title"], "overlay": tr["overlay"], "description": tr["description"]}
+            meta["cost_en"] = (meta.get("cost_en") or 0) + (tr["cost"] or 0)
+            meta.pop("en_error", None)
+            self.store.update(clip_id, meta=meta)
+            lines = [{"start": ln["start"], "end": ln["end"], "text": t} for ln, t in zip(c["subs"] or [], tr["lines"])]
+            spec = dataclasses.replace(self.spec(c), overlay=tr["overlay"], lines=lines)
+            async with self.render_sem:
+                await render_clip(self.s, src.parent, spec, out="clip_en")
+            log.info("клип #%d: английская версия готова", clip_id)
+        except Exception as e:
+            log.exception("клип #%d: английская версия не собралась", clip_id)
+            meta["en_error"] = str(e)[:300]
+            self.store.update(clip_id, meta=meta)
+        finally:
+            self.en_pending.discard(clip_id)
+
     def manual_clip(self, login: str, seconds: float) -> int:
         ch = self.channels.get(login)
         if not ch or not ch.recorder.segments:
@@ -343,6 +376,9 @@ class App:
             if kind == "new" and time.time() - queued_at > self.s.max_render_queue_sec:
                 self.store.update(clip_id, status="expired", error="момент устарел в очереди рендера, клип не собирался")
                 log.info("клип #%d пропущен: ждал рендер %.0f с", clip_id, time.time() - queued_at)
+                continue
+            if kind == "en":
+                await self.process_en(clip_id)
                 continue
             row = self.store.clip(clip_id)
             floor = self.cfg(row["project_id"] if row else None).process_min_score

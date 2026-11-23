@@ -340,7 +340,7 @@ def _audio_graph(spec: RenderSpec, sfx: bool = True) -> str:
     return ";".join(parts)
 
 
-async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
+async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec, out: str = "clip") -> Path:
     source = "src.ts"
     if spec.teaser and 1.0 <= spec.teaser[1] - spec.teaser[0] <= 6.0:
         cold = await build_cold_open(clip_dir, spec)
@@ -348,7 +348,7 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
             spec, source = cold, "cold.ts"
     vf, _ = _video_filter(s, spec, clip_dir)
     head = ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", source]
-    tail = [*_encoder_args(s), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "clip.tmp.mp4"]
+    tail = [*_encoder_args(s), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", f"{out}.tmp.mp4"]
     plain_af = ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
                          for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=11"])
     done = False
@@ -363,7 +363,9 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec) -> Path:
     if not done:
         await run_ffmpeg([*head, "-filter_complex", vf + ";" + _audio_graph(spec, sfx=False), "-map", "[v]", "-map", "[aout]", *tail], clip_dir)
     (clip_dir / "cold.ts").unlink(missing_ok=True)
-    os.replace(clip_dir / "clip.tmp.mp4", clip_dir / "clip.mp4")
+    os.replace(clip_dir / f"{out}.tmp.mp4", clip_dir / f"{out}.mp4")
+    if out != "clip":
+        return clip_dir / f"{out}.mp4"
     await best_thumb(clip_dir / "clip.mp4", clip_dir / "thumb.jpg", spec.trim_end - spec.trim_start)
     try:
         await make_preview(clip_dir / "clip.mp4", clip_dir / "preview.mp4")

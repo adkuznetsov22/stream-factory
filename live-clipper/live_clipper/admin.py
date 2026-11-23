@@ -170,11 +170,12 @@ def create_api(app: "App") -> FastAPI:
         return {"job": app.publisher.bridge_next(owned_accounts(bid))}
 
     @api.get("/api/bridge/video/{clip_id}")
-    def bridge_video(clip_id: int):
+    def bridge_video(clip_id: int, lang: str = "ru"):
         c = get_clip(clip_id)
-        if not c["path"] or not Path(c["path"]).exists():
+        path = (Path(c["path"]).parent / "clip_en.mp4") if lang == "en" and c["path"] else Path(c["path"] or "")
+        if not c["path"] or not path.exists():
             raise HTTPException(404)
-        return FileResponse(c["path"], media_type="video/mp4")
+        return FileResponse(path, media_type="video/mp4")
 
     def kv_get(key: str, default=None):
         return store.get_settings().get(key, default)
@@ -261,7 +262,7 @@ def create_api(app: "App") -> FastAPI:
                         "daily_limit": t["daily_limit"], "day": stats["day"], "week": stats["week"], "queued": stats["queued"],
                         "last": last, "remote_status": (remote or {}).get("status"), "remote_group": (remote or {}).get("accountGroup"),
                         "health": app.account_agent.view(t, now), "advice": app.account_agent.open_advice(t["id"]),
-                        "rubric": t.get("rubric") or {"name": "", "themes": [], "tags": []}, "exp_group": t.get("exp_group") or ""})
+                        "rubric": t.get("rubric") or {"name": "", "themes": [], "tags": []}, "exp_group": t.get("exp_group") or "", "lang": t.get("lang") or "ru"})
         return {"accounts": out, "themes": policy.THEMES}
 
     @api.get("/api/accounts/{target_id}/events")
@@ -302,6 +303,11 @@ def create_api(app: "App") -> FastAPI:
             fields["error_streak"] = 0
         if "note" in body:
             fields["note"] = str(body["note"])[:500]
+        if "lang" in body:
+            if body["lang"] not in ("ru", "en"):
+                raise HTTPException(400, "язык: ru | en")
+            fields["lang"] = body["lang"]
+            app.account_agent.event(target_id, "note", f"Язык контента аккаунта: {body['lang'].upper()}")
         if "exp_group" in body:
             fields["exp_group"] = str(body["exp_group"] or "").strip()[:20]
         if "rubric" in body:

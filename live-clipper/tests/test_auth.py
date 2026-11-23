@@ -1000,3 +1000,66 @@ def test_rubrics_experiments_reports_context():
 
 
 test_rubrics_experiments_reports_context()
+
+
+def test_english_version_on_demand():
+    import asyncio
+    import time
+    from live_clipper import app as app_mod, render as R
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        token = c.post("/api/bridge-token").json()["token"]
+        H = {"Authorization": f"Bearer {token}", "X-Bridge-Id": "pc"}
+        owner = dict(c.cookies)
+        c.cookies.clear()
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True)
+        (d / "clip.mp4").write_bytes(b"ru"); (d / "src.ts").write_bytes(b"s")
+        t = a.store.add_target(kind="tiktok_bridge", name="en-acc", mode="manual", config={"account_id": "E1"})
+        a.store.update_target(t, enabled=1, check_ok=1, lang="en")
+        cid = a.store.add("buster", 0, 1, 5.0)
+        a.store.update(cid, status="ready", path=str(d / "clip.mp4"), src_path=str(d / "src.ts"), created_at=time.time(),
+                       meta={"title": "Привет", "overlay": "Круто", "description": "Описание"},
+                       edit={"trim_start": 0, "trim_end": 10, "overlay": "Круто"}, subs=[{"start": 0, "end": 2, "text": "Привет"}, {"start": 2, "end": 4, "text": "Мир"}])
+        pub = a.store.add_publication(cid, t)
+        c.post("/api/bridge/state", headers=H, json={"accounts": [{"id": "E1"}], "health": {"status": "ok"}})
+        assert c.get("/api/bridge/next", headers=H).json()["job"] is None, "the English rendition does not exist yet"
+        assert cid in a.en_pending and a.store.row("SELECT error FROM publications WHERE id = ?", pub)["error"] == "собирается английская версия"
+        _, _, item = a.queue.get_nowait()
+        assert item[0] == "en" and item[1] == cid
+
+        async def fake_translate(client, s, meta, lines, glossary=""):
+            return {"title": "Hello", "overlay": "Wow", "description": "Desc", "lines": ["Hello", "World"], "cost": 0.002}
+        rendered = {}
+
+        async def fake_render(s, clip_dir, spec, out="clip"):
+            rendered.update(out=out, lines=[ln["text"] for ln in spec.lines], overlay=spec.overlay, words=[("words" in ln) for ln in spec.lines])
+            (clip_dir / f"{out}.mp4").write_bytes(b"en")
+            return clip_dir / f"{out}.mp4"
+        app_mod.translate, app_mod.render_clip = fake_translate, fake_render
+        asyncio.run(a.process_en(cid))
+        assert rendered == {"out": "clip_en", "lines": ["Hello", "World"], "overlay": "Wow", "words": [False, False]}, rendered
+        assert cid not in a.en_pending and a.store.clip(cid)["meta"]["cost_en"] == 0.002 and a.store.clip(cid)["meta"]["en"]["title"] == "Hello"
+        job = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert job["lang"] == "en" and job["title"] == "Hello" and "Hello" in job["caption"] and "Привет" not in job["caption"], job
+        assert c.get(f"/api/bridge/video/{cid}?lang=en", headers=H).content == b"en"
+        assert c.get(f"/api/bridge/video/{cid}", headers=H).content == b"ru"
+        # a failed translation is reported on the publication, not retried forever
+        t2 = a.store.add_target(kind="tiktok_bridge", name="en2", mode="manual", config={"account_id": "E2"})
+        a.store.update_target(t2, enabled=1, check_ok=1, lang="en")
+        cid2 = a.store.add("buster", 0, 1, 5.0)
+        d2 = a.s.clips_dir / "y"; d2.mkdir(parents=True); (d2 / "clip.mp4").write_bytes(b"ru2")
+        a.store.update(cid2, status="ready", path=str(d2 / "clip.mp4"), created_at=time.time(), meta={"title": "x", "en_error": "исходник удалён"})
+        p2 = a.store.add_publication(cid2, t2)
+        c.post("/api/bridge/state", headers=H, json={"accounts": [{"id": "E1"}, {"id": "E2"}], "health": {"status": "ok"}})
+        c.get("/api/bridge/next", headers=H)
+        row = a.store.row("SELECT status, error FROM publications WHERE id = ?", p2)
+        assert row["status"] == "error" and "исходник удалён" in row["error"], row
+        # accounts API: language switch
+        c.cookies.update(owner)
+        assert c.put(f"/api/accounts/{t}", json={"lang": "fr"}).status_code == 400
+        assert c.put(f"/api/accounts/{t}", json={"lang": "ru"}).status_code == 200 and a.store.target(t)["lang"] == "ru"
+        print("ok: english version on demand")
+
+
+test_english_version_on_demand()

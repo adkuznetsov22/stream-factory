@@ -150,6 +150,9 @@ class Publisher:
                 pub_id = c and self.store.add_publication(c[0]["id"], t["id"])
                 pub = pub_id and {"id": pub_id, "clip_id": c[0]["id"]}
             if pub:
+                c0 = self.store.clip(pub["clip_id"])
+                if c0 and c0["path"] and self.en_ready(t, pub["id"], c0):
+                    continue
                 self.busy.add(t["id"])
                 tasks.append(asyncio.create_task(self._publish(t, pub["id"], pub["clip_id"])))
         return tasks
@@ -193,16 +196,18 @@ class Publisher:
             clip = pub and self.store.clip(pub["clip_id"])
             if not clip or not clip["path"] or not Path(clip["path"]).exists():
                 continue
+            if self.en_ready(t, pub["id"], clip):
+                continue
             attempts = (self.store.row("SELECT attempts FROM publications WHERE id = ?", pub["id"])["attempts"] or 0) + 1
-            self.store.update_publication(pub["id"], status="publishing", attempts=attempts)
-            variant, clip = self.pick_variant(pub["id"], clip)
+            self.store.update_publication(pub["id"], status="publishing", attempts=attempts, error=None)
+            variant, clip = self.pick_variant(pub["id"], clip, t.get("lang") or "ru")
             self.store.update_publication(pub["id"], variant=variant)
             post = self.post_for(t, clip)
             prof = self.app.profile(clip["login"])
             tags = list(dict.fromkeys(list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []) + list((t.get("rubric") or {}).get("tags") or [])))
             sched = self.store.row("SELECT scheduled_at FROM publications WHERE id = ?", pub["id"])["scheduled_at"]
             run_at = datetime.fromtimestamp(sched, timezone.utc).isoformat().replace("+00:00", "Z") if sched and sched > time.time() + 60 else None
-            return {"pub_id": pub["id"], "attempt": attempts, "device_pool": t["config"].get("device_pool") or None,
+            return {"pub_id": pub["id"], "attempt": attempts, "device_pool": t["config"].get("device_pool") or None, "lang": t.get("lang") or "ru",
                     "clip_id": clip["id"], "target_id": t["id"], "target": t["name"],
                     "account_id": str(t["config"].get("account_id", "")), "caption": post["caption"],
                     "hashtags": " ".join(x if x.startswith("#") else "#" + x for x in tags)[:480],
@@ -257,9 +262,27 @@ class Publisher:
                 log.exception("publish loop failed")
             await asyncio.sleep(3)
 
-    def pick_variant(self, pub_id: int, clip: dict) -> tuple[int, dict]:
+    def en_ready(self, t: dict, pub_id: int, clip: dict) -> str | None:
+        """None when the clip can be posted to this account now; otherwise the reason it waits (and the English rendition is requested)."""
+        if (t.get("lang") or "ru") != "en" or (Path(clip["path"]).parent / "clip_en.mp4").exists():
+            return None
+        err = (clip["meta"] or {}).get("en_error")
+        if err:
+            self.store.update_publication(pub_id, status="error", error=f"английская версия не собралась: {err}", done_at=time.time())
+            return "английская версия не собралась"
+        self.app.request_en(clip["id"])
+        self.store.update_publication(pub_id, error="собирается английская версия")
+        return "собирается английская версия"
+
+    def clip_file(self, t: dict, clip: dict) -> Path:
+        d = Path(clip["path"]).parent
+        return d / "clip_en.mp4" if (t.get("lang") or "ru") == "en" else Path(clip["path"])
+
+    def pick_variant(self, pub_id: int, clip: dict, lang: str = "ru") -> tuple[int, dict]:
         """A/B headlines: publications of one clip rotate through the original title and the judge's alternatives."""
         meta = dict(clip["meta"] or {})
+        if lang == "en" and meta.get("en"):
+            return 0, {**clip, "meta": {**meta, **{k: v for k, v in meta["en"].items() if v}}}
         titles = [meta.get("title", "")] + [x for x in meta.get("alt_titles") or [] if x]
         variant = pub_id % len(titles)
         if variant:
@@ -279,9 +302,9 @@ class Publisher:
             self.store.update_publication(pub_id, status="publishing")
             if not clip or not clip["path"] or not Path(clip["path"]).exists():
                 raise RuntimeError("файл клипа удалён")
-            variant, clip = self.pick_variant(pub_id, clip)
+            variant, clip = self.pick_variant(pub_id, clip, t.get("lang") or "ru")
             self.store.update_publication(pub_id, variant=variant)
-            res = await publish.PUBLISHERS[t["kind"]](self.app.http, t["config"], Path(clip["path"]),
+            res = await publish.PUBLISHERS[t["kind"]](self.app.http, t["config"], self.clip_file(t, clip),
                                                       self.post_for(t, clip))
             self.store.update_publication(pub_id, status="done", url=res.get("url"), remote=res.get("remote"),
                                           done_at=time.time(), error=None)

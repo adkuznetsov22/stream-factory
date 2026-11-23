@@ -87,7 +87,7 @@ RETRYABLE = ("HTTP 503", "HTTP 403", "Connection refused", "timed out")
 def run_job(job: dict) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         video = Path(tmp) / "clip.mp4"
-        req = urllib.request.Request(f"{PANEL}/api/bridge/video/{job['clip_id']}", headers={"Authorization": f"Bearer {PANEL_TOKEN}"})
+        req = urllib.request.Request(f"{PANEL}/api/bridge/video/{job['clip_id']}?lang={job.get('lang', 'ru')}", headers={"Authorization": f"Bearer {PANEL_TOKEN}"})
         with urllib.request.urlopen(req, timeout=300) as r:
             video.write_bytes(r.read())
         video_id = upload_video(video)

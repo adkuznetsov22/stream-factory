@@ -54,7 +54,7 @@ COLUMNS = {
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0",
-                "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT"},
+                "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT", "lang": "TEXT DEFAULT 'ru'"},
     "streamers": {"project_id": "INTEGER"},
     "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL", "client_name": "TEXT", "report_token": "TEXT"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
@@ -79,7 +79,7 @@ def _decode(row: dict) -> dict:
 
 
 # AI spend of a clip: judge plus title generation, in USD as reported by the provider
-COST_SQL = "(COALESCE(CAST(json_extract(judge, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost') AS REAL), 0))"
+COST_SQL = "(COALESCE(CAST(json_extract(judge, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_en') AS REAL), 0))"
 SECRET_SETTINGS = {"openai_api_key", "openrouter_api_key"}
 
 

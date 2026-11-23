@@ -13,14 +13,16 @@ function Rubric({ a, themes, onSaved }: { a: Acc; themes: Record<string, string>
   const [sel, setSel] = useState<string[]>(a.rubric.themes);
   const [tags, setTags] = useState(a.rubric.tags.join(" "));
   const [grp, setGrp] = useState(a.exp_group);
+  const [lang, setLang] = useState(a.lang);
   const save = () => run("rub", async () => {
-    await api(`/api/accounts/${a.id}`, { method: "PUT", body: { exp_group: grp } });
+    await api(`/api/accounts/${a.id}`, { method: "PUT", body: { exp_group: grp, lang } });
     return api(`/api/accounts/${a.id}`, { method: "PUT", body: { rubric: { name, themes: sel, tags: tags.split(/[\s,]+/).filter(Boolean) } } });
   }, "Сохранено").then(onSaved);
   return <div className="space-y-3 rounded-lg border border-line p-3">
     <div className="text-xs font-semibold uppercase tracking-wide text-muted">Рубрика и эксперимент</div>
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Рубрика аккаунта" hint="Узнаваемая серия, например «Клатчи недели»"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Язык контента" hint="English: заголовок, текст на видео и субтитры переводятся, видео собирается отдельно перед публикацией (+1–2 минуты). Нужен исходник клипа"><Select value={lang} onChange={(e) => setLang(e.target.value)}><option value="ru">Русский</option><option value="en">English</option></Select></Field>
       <Field label="Группа эксперимента" hint="Аккаунты с одной буквой (A, B, EN…) сравниваются в «Статистике»"><Input value={grp} maxLength={20} onChange={(e) => setGrp(e.target.value)} /></Field>
     </div>
     <div><div className="mb-1 text-xs text-muted">Темы клипов для этого аккаунта (ни одна — любые)</div>
@@ -61,7 +63,7 @@ function Detail({ a, reload, themes }: { a: Acc; reload: () => void; themes: Rec
 }
 
 type Acc = {
-  rubric: { name: string; themes: string[]; tags: string[] }; exp_group: string;
+  rubric: { name: string; themes: string[]; tags: string[] }; exp_group: string; lang: string;
   health: Health; advice: Advice[];
   id: number; name: string; project_id: number | null; kind: Kind; enabled: number; acct_state: string; note: string; error_streak: number; daily_limit: number;
   day: number; week: number; queued: number; remote_status: string | null; remote_group: string | null;
