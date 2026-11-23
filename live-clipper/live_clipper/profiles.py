@@ -39,7 +39,7 @@ def normalize(raw) -> dict:
         out[k] = str(raw.get(k) or "").strip()[:600]
     gl = raw.get("glossary") or []
     gl = gl if isinstance(gl, list) else str(gl).split(",")
-    out["glossary"] = [str(x).strip()[:40] for x in gl if str(x).strip()][:60]
+    out["glossary"] = list(dict.fromkeys(str(x).strip()[:40] for x in gl if str(x).strip()))[:300]
     return out
 
 
