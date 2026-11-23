@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     output_fps: int = 30
     render_concurrency: int = 2
     render_parallel: int = 1
+    min_clean_seconds: float = 12.0
+    max_black_seconds: float = 0.4
     font_file: str = "/usr/share/fonts/opentype/montserrat/Montserrat-ExtraBold.otf"
     subtitles: bool = True
     mask_subtitles: bool = True

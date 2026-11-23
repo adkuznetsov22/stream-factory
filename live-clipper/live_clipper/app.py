@@ -28,6 +28,7 @@ from .render import LAYOUTS, RenderSpec, Transcriber, cut_source, grab_frame, re
 from .store import COST_SQL, Store
 from . import profiles
 from .accounts import AccountAgent
+from .quality import black_spans, black_total, clean_window
 from .titles import make_meta
 from .translate import translate
 from .twitch import LiveStream, live_users
@@ -428,10 +429,22 @@ class App:
         t = {"detected": detected_at, "buffered": time.time()}
         src, src_wall, src_dur = await cut_source(segments, clip_dir)
         trim = (max(m.start - src_wall, 0.0), min(m.end - src_wall, src_dur))
+        row = self.store.clip(clip_id)
+        spans = await black_spans(src)
+        notes: dict = {}
+        if black_total(spans, *trim) > 0.2:
+            win = clean_window(spans, trim[0], trim[1], self.s.min_clean_seconds)
+            if win:
+                notes["black_trimmed"] = f"в записи чёрный экран ({black_total(spans, *trim):.0f} с), клип сдвинут в чистую часть"
+                trim = win
+            elif not row["manual"]:
+                self.store.update(clip_id, status="expired", error=f"в записи чёрный экран ({black_total(spans, *trim):.0f} с: реклама или сбой стрима), чистого куска короче {self.s.min_clean_seconds:.0f} с")
+                return
+            else:
+                notes["black_kept"] = "в записи есть чёрный экран, но клип ручной: оставлен как есть"
         lines = await self.transcriber.lines(src, *trim) if self.s.subtitles else []
         transcript = " ".join(ln["text"] for ln in lines)
         t["transcribed"] = time.time()
-        row = self.store.clip(clip_id)
         if (self.s.subtitles and not row["manual"] and (row["source"] or "detector") != "crowd"
                 and len(transcript.split()) < cfg.min_speech_words):
             self.store.update(clip_id, status="expired", error=f"почти без речи ({len(transcript.split())} слов): не интересно без комментариев")
@@ -480,6 +493,13 @@ class App:
         async with self.render_sem:
             video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
         t["rendered"] = time.time()
+        final_black = black_total(await black_spans(video))
+        if final_black > self.s.max_black_seconds:
+            if not row["manual"]:
+                self.store.update(clip_id, status="expired", error=f"в готовом ролике остались чёрные кадры ({final_black:.1f} с)", reasons={**(self.store.clip(clip_id)["reasons"] or {}), **notes})
+                return
+            notes["black_final"] = f"в ролике есть чёрные кадры ({final_black:.1f} с)"
+        t["checked"] = time.time()
         if edit.get("blur"):
             safety["blur_check"] = await safe_verify_clean(self.http, self.s, video)
             self.store.update(clip_id, safety=safety)
@@ -488,7 +508,7 @@ class App:
             json.dumps({**meta, "moment": asdict(m), "transcript": transcript}, ensure_ascii=False, indent=2))
         timings = {k: round(v - m.end, 1) for k, v in t.items()}
         timings["ready"] = round(time.time() - m.end, 1)
-        reasons = {**(self.store.clip(clip_id)["reasons"] or {}), "hype": hype,
+        reasons = {**(self.store.clip(clip_id)["reasons"] or {}), "hype": hype, **notes,
                    **({"no_judge": "дневной лимит ИИ проекта исчерпан: клип без оценки судьи, публикуйте вручную"} if no_judge else {})}
         status, note = "ready", None
         virality = (verdict or {}).get("virality")

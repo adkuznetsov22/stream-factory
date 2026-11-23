@@ -1102,3 +1102,26 @@ def test_project_knowledge_reaches_prompts():
 
 
 test_project_knowledge_reaches_prompts()
+
+
+def test_black_frames_detected_and_avoided():
+    import asyncio
+    import subprocess
+    from live_clipper import quality
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "v.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:d=4:r=10", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=2:r=10",
+                        "-f", "lavfi", "-i", "testsrc2=s=320x240:d=5:r=10", "-filter_complex", "[0][1][2]concat=n=3:v=1:a=0", "-pix_fmt", "yuv420p", str(f)], check=True)
+        spans = asyncio.run(quality.black_spans(f))
+        assert len(spans) == 1 and abs(spans[0][0] - 4.0) < 0.6 and abs(spans[0][1] - 6.0) < 0.6, spans
+        assert quality.black_total(spans) > 1.4
+        win = quality.clean_window(spans, 0, 11, 3.0)
+        assert win and win[1] - win[0] >= 3.8 and not (spans[0][0] < win[0] < spans[0][1]) and not (spans[0][0] < win[1] < spans[0][1]), win
+        assert quality.clean_window(spans, 0, 11, 6.0) is None, "no clean stretch is long enough"
+        assert quality.clean_window([], 2.0, 9.0, 5.0) == (2.0, 9.0)
+        assert quality.clean_window(spans, 7.0, 11.0, 3.0) == (7.0, 11.0) or quality.clean_window(spans, 7.0, 11.0, 3.0)[0] >= 6.0
+        assert asyncio.run(quality.black_spans(Path(tmp) / "missing.mp4")) == []
+        print("ok: black frames")
+
+
+test_black_frames_detected_and_avoided()
