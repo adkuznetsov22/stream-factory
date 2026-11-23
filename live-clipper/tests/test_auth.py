@@ -1155,3 +1155,49 @@ def test_auto_facecam_probe():
 
 
 test_auto_facecam_probe()
+
+
+def test_subtitles_mute_overlap_and_correction():
+    import asyncio
+    from live_clipper import render as R, subs
+    from live_clipper.config import Settings
+    # 1) only the profane word is silenced, not the whole line
+    line = {"start": 10.0, "end": 12.0, "text": "ну это блять странно", "words": [[10.0, 10.3, "ну"], [10.3, 10.6, "это"], [10.6, 11.1, "блять"], [11.1, 11.8, "странно"]]}
+    spans = R.profanity_mutes([line])
+    assert len(spans) == 1 and abs(spans[0][0] - 10.52) < 0.01 and abs(spans[0][1] - 11.22) < 0.01, spans
+    edited = {"start": 20.0, "end": 22.0, "text": "блять отредактировано", "words": [[20.0, 20.5, "другое"]]}
+    assert R.profanity_mutes([edited]) == [[19.9, 22.1]], "edited line without matching word timings falls back to the line"
+    assert R.profanity_mutes([{"start": 0, "end": 1, "text": "чисто", "words": [[0, 1, "чисто"]]}]) == []
+    two = [{"start": 0.0, "end": 1.0, "text": "блять блять", "words": [[0.0, 0.4, "блять"], [0.45, 0.9, "блять"]]}]
+    assert len(R.profanity_mutes(two)) == 1, "neighbouring muted words merge into one span"
+    # 2) captions never overlap in time
+    out = R.no_overlap([{"start": 0.0, "end": 2.0, "text": "a"}, {"start": 1.5, "end": 3.0, "text": "b"}, {"start": 1.55, "end": 1.6, "text": "tiny"}])
+    assert all(out[i]["end"] <= out[i + 1]["start"] for i in range(len(out) - 1)) and [x["text"] for x in out] == ["a", "b"], out
+    # 3) correction: fixes close fragments, ignores wild rewrites, keeps timings, survives failures
+    s = Settings(openrouter_api_key="k")
+    lines = [{"start": 1.0, "end": 2.0, "text": "я понял это работаю", "words": [[1.0, 2.0, "я"]]}, {"start": 2.0, "end": 3.0, "text": "тачка жёлтая", "words": []}]
+
+    class Resp:
+        def __init__(self, frags):
+            self.frags = frags
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": json.dumps({"fragments": self.frags})}}], "usage": {"cost": 0.001}}
+
+    class Client:
+        def __init__(self, frags): self.frags = frags
+        async def post(self, *a, **k):
+            if self.frags == "boom":
+                raise RuntimeError("network")
+            return Resp(self.frags)
+    fixed, cost = asyncio.run(subs.correct_lines(Client(["я понял, это работа её", "совсем другое предложение про погоду"]), s, lines, "t", "gta", ""))
+    assert fixed[0]["text"] == "я понял, это работа её" and fixed[0]["start"] == 1.0 and fixed[0]["words"][-1][1] <= 1.9 and cost == 0.001, fixed[0]
+    assert fixed[1]["text"] == "тачка жёлтая", "a rewrite that is too different is rejected"
+    same, _ = asyncio.run(subs.correct_lines(Client(["только один"]), s, lines, "t", "gta", ""))
+    assert same == lines, "wrong fragment count: originals stay"
+    failed, c = asyncio.run(subs.correct_lines(Client("boom"), s, lines, "t", "gta", ""))
+    assert failed == lines and c == 0.0
+    assert asyncio.run(subs.correct_lines(Client([]), Settings(openrouter_api_key=""), lines, "t", "gta", ""))[0] == lines
+    print("ok: subtitles mute, overlap, correction")
+
+
+test_subtitles_mute_overlap_and_correction()

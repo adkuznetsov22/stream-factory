@@ -93,18 +93,21 @@ class Transcriber:
                 )
         return self._model
 
-    def words(self, wav: Path) -> list[tuple[float, float, str]]:
+    def words(self, wav: Path, prompt: str = "") -> list[tuple[float, float, str]]:
         with wave.open(str(wav)) as f:
             pcm = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-        segments, _ = self._load().transcribe(pcm, language="ru", word_timestamps=True, vad_filter=True, beam_size=1)
+        segments, _ = self._load().transcribe(
+            pcm, language="ru", word_timestamps=True, beam_size=self.s.whisper_beam, condition_on_previous_text=False,
+            initial_prompt=prompt[:600] or None, vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 300, "threshold": 0.4})
         return [(w.start, w.end, w.word.strip()) for seg in segments for w in (seg.words or []) if w.word.strip()]
 
-    async def lines(self, src: Path, t0: float, t1: float) -> list[dict]:
+    async def lines(self, src: Path, t0: float, t1: float, prompt: str = "") -> list[dict]:
         """Subtitle lines (<=3 words) for src[t0:t1], timestamps in src time."""
         wav = src.parent / "audio.wav"
         await run_ffmpeg(["-ss", f"{t0:.2f}", "-t", f"{t1 - t0:.2f}", "-i", src.name, "-vn", "-ac", "1", "-ar", "16000",
                           wav.name], src.parent)
-        words = await asyncio.to_thread(self.words, wav)
+        words = await asyncio.to_thread(self.words, wav, prompt)
         wav.unlink(missing_ok=True)
         return group_lines([(a + t0, b + t0, w) for a, b, w in words])
 
@@ -118,6 +121,24 @@ def group_lines(words: list[tuple[float, float, str]]) -> list[dict]:
             groups.append([w])
     return [{"start": round(g[0][0], 2), "end": round(g[-1][1] + 0.15, 2), "text": " ".join(x[2] for x in g),
              "words": [[round(x[0], 2), round(x[1], 2), x[2]] for x in g]} for g in groups]
+
+
+def profanity_mutes(lines: list[dict]) -> list[list[float]]:
+    """Silence only the profane words (by word timings); a line without word timings falls back to the whole line."""
+    spans = []
+    for ln in lines:
+        words = ln.get("words") or []
+        if words and " ".join(w[2] for w in words) == ln["text"]:
+            spans += [[w[0] - 0.08, w[1] + 0.12] for w in words if PROFANITY.search(w[2])]
+        elif PROFANITY.search(ln["text"]):
+            spans.append([ln["start"] - 0.1, ln["end"] + 0.1])
+    merged: list[list[float]] = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return merged
 
 
 def mask_profanity(text: str) -> str:
@@ -146,6 +167,15 @@ def _ass_time(t: float) -> str:
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
+def no_overlap(lines: list[dict]) -> list[dict]:
+    """Two captions on screen at once get stacked by the renderer: each one ends before the next begins."""
+    ordered = sorted((dict(ln) for ln in lines if ln["end"] - ln["start"] >= 0.12), key=lambda x: x["start"])
+    for cur, nxt in zip(ordered, ordered[1:]):
+        if cur["end"] > nxt["start"] - 0.02:
+            cur["end"] = round(nxt["start"] - 0.02, 2)
+    return [ln for ln in ordered if ln["end"] - ln["start"] >= 0.12]
+
+
 def build_ass(lines: list[dict], path: Path, t0: float, t1: float, margin_v: int, mask: bool, family: str = "DejaVu Sans"):
     """Word-by-word captions: the spoken word lights up yellow, each phrase pops in. Falls back to plain text if edited."""
     out = [
@@ -157,7 +187,7 @@ def build_ass(lines: list[dict], path: Path, t0: float, t1: float, margin_v: int
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     pop = r"{\fscx118\fscy118\t(0,140,\fscx100\fscy100)}"
-    for ln in lines:
+    for ln in no_overlap(lines):
         if ln["end"] <= t0 or ln["start"] >= t1 or not ln["text"].strip():
             continue
         clean = lambda x: (mask_profanity(x) if mask else x).upper().replace("{", "(").replace("}", ")").replace("\n", " ")

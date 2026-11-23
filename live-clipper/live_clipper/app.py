@@ -24,12 +24,13 @@ from .policy import heuristic_safety
 from .judge import merge_safety, safe_judge, safe_verify_clean
 from .titles import PROFANITY
 from .publisher import Publisher
-from .render import LAYOUTS, RenderSpec, Transcriber, cut_source, grab_frame, render_clip
+from .render import LAYOUTS, RenderSpec, profanity_mutes, Transcriber, cut_source, grab_frame, render_clip
 from .store import COST_SQL, Store
 from . import profiles
 from .accounts import AccountAgent
 from .quality import black_spans, black_total, clean_window
 from .titles import make_meta
+from .subs import correct_lines
 from .translate import translate
 from .twitch import LiveStream, live_users
 
@@ -466,7 +467,10 @@ class App:
             else:
                 notes["black_kept"] = "в записи есть чёрный экран, но клип ручной: оставлен как есть"
         await self.ensure_facecam(m.login, src, (trim[0] + trim[1]) / 2)
-        lines = await self.transcriber.lines(src, *trim) if self.s.subtitles else []
+        st0 = ch.stream
+        hint = f"{st0.title}. " + ", ".join(ctx["glossary"].split(", ")[:40]) if ctx["glossary"] else (st0.title or "")
+        lines = await self.transcriber.lines(src, *trim, prompt=hint) if self.s.subtitles else []
+        lines, sub_cost = await correct_lines(self.http, self.s, lines, st0.title, ctx["topic"], ctx["glossary"])
         transcript = " ".join(ln["text"] for ln in lines)
         t["transcribed"] = time.time()
         if (self.s.subtitles and not row["manual"] and (row["source"] or "detector") != "crowd"
@@ -507,7 +511,9 @@ class App:
             banners = self.real_banners(m.login, verdict.get("banners") or [])
             if banners:
                 edit["blur"] = banners
-        edit["mute"] = [[ln["start"] - 0.15, ln["end"] + 0.15] for ln in lines if PROFANITY.search(ln["text"])]
+        edit["mute"] = profanity_mutes(lines)
+        if sub_cost:
+            meta["cost_sub"] = sub_cost
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
         skip = None if row["manual"] else self.skip_reason(verdict, cfg)
