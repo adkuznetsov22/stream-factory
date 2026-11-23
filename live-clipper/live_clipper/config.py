@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     whisper_beam: int = 5
     subs_correction: bool = True
     critic: bool = True
-    critic_min_score: float = 3.0
+    critic_min_score: float = 0.0
 
     # Titles
     openrouter_api_key: str | None = None
