@@ -6,8 +6,8 @@ import { useLive } from "../main";
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, Modal, Segmented, Select, Textarea, Toggle, cx, useAction, useToast, type Tone } from "../ui";
 
 const STATUS: Record<string, [string, Tone]> = { detected: ["в очереди", "muted"], rendering: ["собирается", "warn"], ready: ["готов", "info"],
-  published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], expired: ["просрочен", "muted"], error: ["ошибка", "err"] };
-const VIEWS = [["review", "Ждут решения"], ["", "Все"], ["published", "Опубликованы"], ["processing", "Собираются"], ["duplicates", "Дубли"], ["rejected", "Отклонены"], ["expired", "Просрочены"], ["errors", "Ошибки"]] as const;
+  published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], expired: ["отсеян", "muted"], error: ["ошибка", "err"] };
+const VIEWS = [["review", "Ждут решения"], ["", "Все"], ["published", "Опубликованы"], ["processing", "Собираются"], ["duplicates", "Дубли"], ["rejected", "Отклонены"], ["expired", "Отсеяны"], ["errors", "Ошибки"]] as const;
 const PUB: Record<string, [string, Tone]> = { queued: ["в очереди", "warn"], publishing: ["загружается", "info"], done: ["опубликован", "ok"], error: ["ошибка", "err"], deleted: ["удалён", "muted"] };
 const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
@@ -111,7 +111,10 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
       <div>
         {c.has_file && !rendering ? <><video key={c.version + (hd ? "hd" : "lo")} poster={`/media/${c.id}/thumb.jpg?v=${c.version}`} src={`/media/${c.id}/${hd || !c.has_preview ? "clip" : "preview"}.mp4?v=${c.version}`} controls preload={hd ? "metadata" : "auto"} playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
           {c.has_preview && <button className="mt-1 text-[11px] text-muted underline" onClick={() => setHd(!hd)}>{hd ? "лёгкое превью (быстрее)" : "полное качество (тяжелее)"}</button>}</>
-          : <div className="grid aspect-[9/16] w-full place-items-center rounded-lg bg-black text-sm text-muted">{rendering ? <span className="flex items-center gap-2"><RefreshCw className="size-4 animate-spin" />собирается…</span> : "файл удалён по сроку хранения"}</div>}
+          : <div className="grid aspect-[9/16] w-full place-items-center rounded-lg bg-black text-sm text-muted">{rendering ? <span className="flex items-center gap-2"><RefreshCw className="size-4 animate-spin" />собирается…</span>
+            : c.status === "expired" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-fg">Отсеян автоматически</b>{c.error}<span className="mt-2 block text-xs">Видео для него не собиралось. Пороги отсева меняются в «Настройках → Очередь и рассылка».</span></span>
+            : c.status === "error" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-err">Не удалось собрать</b>{c.error}</span>
+            : "файл удалён по сроку хранения"}</div>}
       </div>
       <div className="min-w-0">
         <Segmented value={tab} onChange={setTab} options={[{ value: "post", label: "Публикация" }, { value: "edit", label: "Монтаж" }, { value: "why", label: "Почему нарезан" }]} />
