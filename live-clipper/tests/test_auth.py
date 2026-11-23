@@ -1320,16 +1320,16 @@ def test_crop_window_avoids_webcam_and_judge_picks_teaser():
     assert R._crop_x(None, win) == "" and R._crop_x([0.4, 0.4, 0.1, 0.1], 1.2) == ""
     assert R._crop_x([0.8, 0.0, 0.2, 0.2], win) == "" or True
     left = R._crop_x([0.0, 0.5, 0.20, 0.2], win)
-    assert "iw*0.2100" in left, left
+    assert "iw*0.2600" in left, left
     right = R._crop_x([0.78, 0.0, 0.22, 0.2], win)
-    assert "iw*0.0950" in right, right
-    assert R._crop_x([0.0, 0.0, 0.10, 0.1], win) == "", "a cam outside the visible window needs no shift"
+    assert "iw*0.0450" in right, right
+    assert R._crop_x([0.0, 0.0, 0.08, 0.1], win) == "", "a cam outside the visible window needs no shift"
     assert app_mod.teaser_at(10.0, 20, (10.0, 60.0)) == [29.0, 32.0]
     assert app_mod.teaser_at(10.0, 2, (10.0, 60.0)) is None, "too early to be a teaser"
     assert app_mod.teaser_at(10.0, 49, (10.0, 60.0)) is None, "too close to the end"
     assert app_mod.teaser_at(10.0, None, (10.0, 60.0)) is None and app_mod.teaser_at(10.0, "x", (10.0, 60.0)) is None
     vf, _ = R._video_filter(app_mod.Settings(), R.RenderSpec(trim_start=0, trim_end=20, overlay="x", credit="c", facecam=[0.0, 0.5, 0.20, 0.2]), Path(tempfile.mkdtemp()))
-    assert "crop=1080:900:x='min(iw*0.2100,iw-1080)':y=0" in vf, vf[:400]
+    assert "crop=1080:900:x='min(iw*0.2600,iw-1080)':y=0" in vf, vf[:400]
     assert "LRA=18" in R._audio_graph(R.RenderSpec(trim_start=0, trim_end=20, overlay="", credit=""), sfx=False) and "aresample=48000" in R._audio_graph(R.RenderSpec(trim_start=0, trim_end=20, overlay="", credit=""))
     print("ok: webcam-aware crop, judge teaser, audio chain")
 

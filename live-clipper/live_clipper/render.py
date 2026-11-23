@@ -254,11 +254,13 @@ def _crop_x(cam: list[float] | None, win: float) -> str:
     """Centered crop of a 16:9 frame shows `win` of its width; when a webcam sticks into that window, slide the window away from it."""
     if not cam or win >= 1:
         return ""
+    pad = 0.05   # the detected rectangle is a guess: real overlays are usually a bit wider
     x, _, w, _ = cam
+    lo, hi = x - pad, x + w + pad
     start = (1 - win) / 2
-    if x + w <= start or x >= start + win:
+    if hi <= start or lo >= start + win:
         return ""
-    start = x + w + 0.01 if x + w / 2 < 0.5 else x - 0.01 - win
+    start = hi + 0.01 if x + w / 2 < 0.5 else lo - 0.01 - win
     start = min(max(start, 0.0), 1 - win)
     return f":x='min(iw*{start:.4f},iw-{W})':y=0"
 
