@@ -39,6 +39,7 @@ banners — области с рекламой букмекеров, казин�
 {{"virality": 0-100, "hook": 0-10, "payoff": 0-10, "standalone": 0-10,
  "themes": {{{themes}}},
  "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 20–45 секунд: сильный пик режь до 25–35, начинай за 1–2 секунды до сути, лишний разгон убирай; короче 15 нельзя
+ "hook_at": секунда от начала фрагмента, где самое яркое действие или фраза (из неё сделают заставку первых секунд), число,
  "overlay": "текст-хук на видео до 40 символов, без кавычек: грамотная законченная фраза по-русски (не обрывок речи), без мата и сексуальных слов",{context_field}
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
  "alt_titles": ["другой заголовок до 80 символов с иным углом (вопрос или недосказанность)", "третий вариант с иным углом (эмоция или цифра)"],
@@ -124,6 +125,10 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
         out["trim"] = {"start": max(0.0, a), "end": min(t1 - t0, b)} if b - a >= 15 else None
     except (TypeError, ValueError):
         out["trim"] = None
+    try:
+        out["hook_at"] = max(0.0, min(float(out["hook_at"]), t1 - t0)) if out.get("hook_at") is not None else None
+    except (TypeError, ValueError):
+        out["hook_at"] = None
     out["banners"] = _boxes(out.get("banners"))
     out["context"] = re.sub(r"[^\w\s.,:·+%№/-]", "", str(out.get("context") or "")).strip()[:40]
     alts = out.get("alt_titles")

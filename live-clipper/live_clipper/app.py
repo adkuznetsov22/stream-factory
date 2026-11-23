@@ -51,6 +51,15 @@ class LogBuffer(logging.Handler):
         self.records.append({"ts": record.created, "level": record.levelname, "name": record.name, "msg": msg})
 
 
+def teaser_at(base: float, hook_at, trim: tuple[float, float]) -> list[float] | None:
+    """Cold-open window around the moment the judge named the strongest; None when it is too early to be a teaser."""
+    try:
+        h = base + float(hook_at)
+    except (TypeError, ValueError):
+        return None
+    return [round(h - 1.0, 2), round(h + 2.0, 2)] if trim[0] + 6 <= h <= trim[1] - 3 else None
+
+
 class _ProjectView:
     """Settings as seen by one channel: global values with its project's overrides, re-read on every access."""
     def __init__(self, app: "App", project_id):
@@ -167,7 +176,8 @@ class App:
             log.warning("поиск вебки %s не удался", login, exc_info=True)
             return
         if rect:
-            self.store.upsert_streamer(login, facecam=rect, layout="facecam")
+            big = rect[2] >= 0.22
+            self.store.upsert_streamer(login, facecam=rect, **({"layout": "facecam"} if big else {}))
             self.reload_profiles()
             log.info("вебка %s найдена автоматически: %s", login, rect)
 
@@ -514,6 +524,7 @@ class App:
         no_judge = self.over_ai_budget(pid)
         if no_judge:
             log.warning("[%s] дневной лимит ИИ проекта исчерпан: клип #%d без оценки судьи", m.login, clip_id)
+        judge_t0 = trim[0]
         judge_task = None if no_judge else asyncio.create_task(
             safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx))
         meta = await meta_task
@@ -530,6 +541,9 @@ class App:
             if verdict.get("trim"):
                 trim = (trim[0] + verdict["trim"]["start"], trim[0] + verdict["trim"]["end"])
                 edit.update(trim_start=round(trim[0], 2), trim_end=round(trim[1], 2), overlay=meta["overlay"])
+            tz = teaser_at(judge_t0, verdict.get("hook_at"), trim) if cfg.cold_open else None
+            if tz:
+                edit["teaser"] = tz
             banners = self.real_banners(m.login, verdict.get("banners") or [])
             if banners:
                 edit["blur"] = banners

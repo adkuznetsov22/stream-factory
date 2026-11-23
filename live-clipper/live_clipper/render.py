@@ -250,6 +250,19 @@ def _blur_prefix(fps: int, boxes: list[list[float]]) -> str:
     return out + f"[s{len(boxes)}]"
 
 
+def _crop_x(cam: list[float] | None, win: float) -> str:
+    """Centered crop of a 16:9 frame shows `win` of its width; when a webcam sticks into that window, slide the window away from it."""
+    if not cam or win >= 1:
+        return ""
+    x, _, w, _ = cam
+    start = (1 - win) / 2
+    if x + w <= start or x >= start + win:
+        return ""
+    start = x + w + 0.01 if x + w / 2 < 0.5 else x - 0.01 - win
+    start = min(max(start, 0.0), 1 - win)
+    return f":x='min(iw*{start:.4f},iw-{W})':y=0"
+
+
 def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, int]:
     fps = s.output_fps
     dur = max(spec.trim_end - spec.trim_start, 1.0)
@@ -268,10 +281,11 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         title_y, sub_margin = 220, 1150
     else:
         gh = s.gameplay_height
+        cx = _crop_x(spec.facecam, W / (gh * 16 / 9))
         chain = (
             f"{pre}split=2[a][b];"
             f"[a]scale=-2:480,crop=270:480,boxblur=10:1,scale={W}:{H},eq=brightness=0.04:gamma=1.3:saturation=1.45[bg];"
-            f"[b]scale=-2:{gh},crop={W}:{gh},zoompan=z='1+0.09*on/{int(dur * fps)}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{gh}:fps={fps}"
+            f"[b]scale=-2:{gh},crop={W}:{gh}{cx},zoompan=z='1+0.09*on/{int(dur * fps)}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{gh}:fps={fps}"
             f"[fg];[bg][fg]overlay=0:(H-h)/2[base];"
         )
         title_y, sub_margin = max((H - gh) // 2 - 330, 60), (H - gh) // 2 + gh + 40
@@ -365,14 +379,14 @@ def _audio_graph(spec: RenderSpec, sfx: bool = True) -> str:
     """Stream audio (profanity muted) + impact on the first frame + whoosh over the cut, then loudness to -14 LUFS."""
     mutes = ",".join(f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0" for a, b in spec.mute)
     if not sfx:
-        return f"[0:a]{mutes + ',' if mutes else ''}loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        return f"[0:a]{mutes + ',' if mutes else ''}loudnorm=I=-14:TP=-1.5:LRA=18,aresample=48000[aout]"
     parts = [f"[0:a]{mutes + ',' if mutes else ''}anull[a0]", "[1:a]volume=0.8[s1]"]
     mix = ["[a0]", "[s1]"]
     if spec.cut_at:
         delay = max(int((spec.cut_at - 0.45) * 1000), 0)
         parts.append(f"[2:a]adelay={delay}|{delay},volume=0.55[s2]")
         mix.append("[s2]")
-    parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+    parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=18,aresample=48000[aout]")
     return ";".join(parts)
 
 
@@ -384,9 +398,9 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec, out: str = 
             spec, source = cold, "cold.ts"
     vf, _ = _video_filter(s, spec, clip_dir)
     head = ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", source]
-    tail = [*_encoder_args(s), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", f"{out}.tmp.mp4"]
+    tail = [*_encoder_args(s), "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-movflags", "+faststart", f"{out}.tmp.mp4"]
     plain_af = ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
-                         for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=11"])
+                         for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=18"])
     done = False
     if s.sfx:
         try:

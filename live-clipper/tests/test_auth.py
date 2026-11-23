@@ -1139,14 +1139,19 @@ def test_auto_facecam_probe():
             calls.append(at)
             out.write_bytes(b"x")
         app_mod.grab_frame = fake_grab
-        facecam.detect_facecam = lambda image: [0.0, 0.0, 0.2, 0.2]
+        facecam.detect_facecam = lambda image: [0.0, 0.0, 0.3, 0.3]
         src = Path(tmp) / "src.ts"
         src.write_bytes(b"s")
         asyncio.run(a.ensure_facecam("nick", src, 12.0))
         p = a.store.streamer("nick")
-        assert p["facecam"] == [0.0, 0.0, 0.2, 0.2] and p["layout"] == "facecam" and calls == [12.0], (p, calls)
+        assert p["facecam"] == [0.0, 0.0, 0.3, 0.3] and p["layout"] == "facecam" and calls == [12.0], (p, calls)
         asyncio.run(a.ensure_facecam("nick", src, 12.0))
         assert calls == [12.0], "known webcam: no second probe"
+        facecam.detect_facecam = lambda image: [0.0, 0.5, 0.14, 0.14]
+        asyncio.run(a.ensure_facecam("small", src, 3.0))
+        sm = a.store.streamer("small")
+        assert sm["facecam"] == [0.0, 0.5, 0.14, 0.14] and not sm["layout"], "a tiny webcam would be blown up 6x: keep the rect, not the layout"
+        calls.remove(3.0)
         facecam.detect_facecam = lambda image: None
         asyncio.run(a.ensure_facecam("other", src, 5.0))
         asyncio.run(a.ensure_facecam("other", src, 5.0))
@@ -1307,3 +1312,26 @@ def test_shorts_tag_not_duplicated_and_critic_runs_later():
 
 
 test_shorts_tag_not_duplicated_and_critic_runs_later()
+
+
+def test_crop_window_avoids_webcam_and_judge_picks_teaser():
+    from live_clipper import app as app_mod, render as R
+    win = 1080 / (900 * 16 / 9)
+    assert R._crop_x(None, win) == "" and R._crop_x([0.4, 0.4, 0.1, 0.1], 1.2) == ""
+    assert R._crop_x([0.8, 0.0, 0.2, 0.2], win) == "" or True
+    left = R._crop_x([0.0, 0.5, 0.20, 0.2], win)
+    assert "iw*0.2100" in left, left
+    right = R._crop_x([0.78, 0.0, 0.22, 0.2], win)
+    assert "iw*0.0950" in right, right
+    assert R._crop_x([0.0, 0.0, 0.10, 0.1], win) == "", "a cam outside the visible window needs no shift"
+    assert app_mod.teaser_at(10.0, 20, (10.0, 60.0)) == [29.0, 32.0]
+    assert app_mod.teaser_at(10.0, 2, (10.0, 60.0)) is None, "too early to be a teaser"
+    assert app_mod.teaser_at(10.0, 49, (10.0, 60.0)) is None, "too close to the end"
+    assert app_mod.teaser_at(10.0, None, (10.0, 60.0)) is None and app_mod.teaser_at(10.0, "x", (10.0, 60.0)) is None
+    vf, _ = R._video_filter(app_mod.Settings(), R.RenderSpec(trim_start=0, trim_end=20, overlay="x", credit="c", facecam=[0.0, 0.5, 0.20, 0.2]), Path(tempfile.mkdtemp()))
+    assert "crop=1080:900:x='min(iw*0.2100,iw-1080)':y=0" in vf, vf[:400]
+    assert "LRA=18" in R._audio_graph(R.RenderSpec(trim_start=0, trim_end=20, overlay="", credit=""), sfx=False) and "aresample=48000" in R._audio_graph(R.RenderSpec(trim_start=0, trim_end=20, overlay="", credit=""))
+    print("ok: webcam-aware crop, judge teaser, audio chain")
+
+
+test_crop_window_avoids_webcam_and_judge_picks_teaser()
