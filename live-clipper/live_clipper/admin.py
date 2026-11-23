@@ -1078,7 +1078,7 @@ def create_api(app: "App") -> FastAPI:
         link = lambda x: f'<a href="{escape(x["url"])}">открыть</a>' if (x["url"] or "").startswith("http") else ""
         tops = "".join(f'<tr><td>{escape(x["date"])}</td><td>{escape(x["platform"])}</td><td>{escape(x["title"])}</td><td>{fmt(x["views"])}</td><td>{link(x)}</td></tr>' for x in r["top"])
         links = "".join(f'<a href="?days={d}"{" class=on" if d == r["days"] else ""}>{l}</a>' for d, l in ((1, "сутки"), (7, "7 дней"), (30, "30 дней")))
-        note = "" if r["posts_with_views"] == r["posts"] else f'<p class="note">По {r["posts"] - r["posts_with_views"]} из {r["posts"]} постов цифры просмотров ещё не получены, итог может вырасти.</p>'
+        note = '<p class="note">За выбранный период публикаций ещё нет.</p>' if not r["posts"] else "" if r["posts_with_views"] == r["posts"] else f'<p class="note">По {r["posts"] - r["posts_with_views"]} из {r["posts"]} постов цифры просмотров ещё не получены, итог может вырасти.</p>'
         page = f"""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Отчёт: {escape(r["project"])}</title><style>
 body{{font:15px/1.5 system-ui,sans-serif;background:#0b0c10;color:#e8e8ea;margin:0;padding:32px 16px}}main{{max-width:900px;margin:auto}}
