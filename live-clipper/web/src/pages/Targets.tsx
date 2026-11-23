@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CheckCircle2, Plus, Send, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
 import { KIND_LABEL, ago, api, clock, useApi, type Kind } from "../api";
 import PolicyEditor from "./Policy";
-import { Badge, Button, Card, CardHeader, Empty, Field, Input, PageHeader, Segmented, Select, Textarea, Toggle, useAction } from "../ui";
+import { Badge, Button, Card, CardHeader, Empty, Field, Input, PageHeader, Segmented, Select, Textarea, Toggle, cx, useAction } from "../ui";
 
 const LABEL: Record<string, [string, string]> = {
   account_id: ["ID аккаунта в DeadSouls", "из GET /accounts локального API DeadSouls; один аккаунт — одна площадка, лимиты у каждой свои"],
@@ -19,7 +19,8 @@ const HELP: Record<Kind, string> = {
 };
 const hours = Array.from({ length: 24 }, (_, i) => i);
 
-function TargetCard({ t, fields, meta, onChange }: { t: any; fields: string[]; meta: any; onChange: () => void }) {
+function TargetCard({ t, fields, meta, onChange, defaultOpen = true }: { t: any; fields: string[]; meta: any; onChange: () => void; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [f, setF] = useState<any>({ ...t, config: { ...t.config }, caption: t.caption ?? "" });
   const [res, setRes] = useState<{ ok: boolean; message: string } | null>(t.check_message ? { ok: !!t.check_ok, message: t.check_message } : null);
   const { busy, run } = useAction();
@@ -28,9 +29,9 @@ function TargetCard({ t, fields, meta, onChange }: { t: any; fields: string[]; m
   const save = (extra: any = {}) => run("save", () => api(`/api/targets/${t.id}`, { method: "PUT", body: { ...body(), ...extra } }), "Сохранено").then((r) => r && onChange());
   const check = (kind: "check" | "test") => run(kind, async () => { await api(`/api/targets/${t.id}`, { method: "PUT", body: body() }); return api<any>(`/api/targets/${t.id}/${kind}`, { body: {} }); }).then((r) => { if (r) { setRes(r); onChange(); } });
   const quiet = f.quiet_from != null && f.quiet_to != null && f.quiet_from !== f.quiet_to;
-  return <Card className="overflow-hidden">
+  return <Card className={cx("overflow-hidden", !open && "[&>:not(:first-child)]:hidden")}>
     <div className="flex items-center gap-3 border-b border-line px-4 py-3">
-      <div className="flex-1"><div className="flex items-center gap-2 font-semibold">{t.name}<Badge>{KIND_LABEL[t.kind as Kind]}</Badge>
+      <div className="flex-1 cursor-pointer select-none" onClick={() => setOpen(!open)} title={open ? "Свернуть" : "Развернуть настройки"}><span className="float-left mr-2 mt-0.5 text-muted">{open ? "▾" : "▸"}</span><div className="flex items-center gap-2 font-semibold">{t.name}<Badge>{KIND_LABEL[t.kind as Kind]}</Badge>
         {t.check_ok === 1 ? <Badge tone="ok"><ShieldCheck className="size-3" />права проверены</Badge> : t.check_ok === 0 ? <Badge tone="err">проверка не пройдена</Badge> : <Badge tone="warn">не проверена</Badge>}</div>
         <div className="mt-0.5 text-xs text-muted">{t.plan.reason}{t.plan.at && t.plan.at > Date.now() / 1000 + 30 ? ` · следующий пост в ${clock(t.plan.at)}` : ""} · сегодня {t.plan.today} из {t.daily_limit}</div></div>
       <Toggle checked={!!t.enabled} disabled={busy === "save"} onChange={(v) => save({ enabled: v })} label={t.enabled ? "включена" : "выключена"} />
@@ -99,6 +100,6 @@ export default function Targets() {
       <div className="mt-4 flex flex-wrap justify-center gap-2">{(["telegram", "vk", "youtube", "tiktok_bridge"] as Kind[]).map((k) => <Button key={k} variant={k === "telegram" ? "primary" : "default"} icon={<Plus className="size-4" />} onClick={() => add(k)}>{KIND_LABEL[k]}</Button>)}</div>
       <div className="mt-4 space-y-1.5 text-left text-xs">{(["telegram", "vk", "youtube", "tiktok_bridge"] as Kind[]).map((k) => <div key={k}><b>{KIND_LABEL[k]}.</b> {HELP[k]}</div>)}</div>
     </Empty></Card>}
-    <div className="space-y-5">{data?.targets.map((t: any) => <TargetCard key={t.id + ":" + (t.checked_at ?? 0) + ":" + t.enabled} t={t} fields={data.fields[t.kind]} meta={data.policy} onChange={reload} />)}</div>
+    <div className="space-y-5">{data?.targets.map((t: any) => <TargetCard key={t.id + ":" + (t.checked_at ?? 0) + ":" + t.enabled} defaultOpen={data.targets.length <= 3} t={t} fields={data.fields[t.kind]} meta={data.policy} onChange={reload} />)}</div>
   </>;
 }

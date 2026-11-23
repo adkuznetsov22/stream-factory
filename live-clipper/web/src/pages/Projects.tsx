@@ -35,7 +35,7 @@ export default function Projects() {
   const { busy, run } = useAction();
   const add = () => { const name = prompt("Название проекта (например, продукт или игра)"); if (name) run("add", () => api("/api/projects", { body: { name } }), "Проект создан").then(reload); };
   return <>
-    <PageHeader title="Проекты" hint="Проект объединяет свои стримы, площадки и правила. Клипы проекта публикуются только в его площадки. Один клип можно разослать на несколько аккаунтов проекта, но не больше заданного лимита и с интервалом."
+    <PageHeader title="Проекты" hint="Проект объединяет свои стримы, площадки и правила. Клипы проекта публикуются только в его площадки. Один клип выходит на один аккаунт TikTok один раз; на остальных площадках — не больше заданного лимита и с интервалом."
       right={<Button variant="primary" icon={<Plus className="size-4" />} loading={busy === "add"} onClick={add}>Новый проект</Button>} />
     <div className="space-y-5">{data?.map((p) => <ProjectCard key={p.id + ":" + p.name} p={p} onChange={reload} />)}
       {data && !data.length && <Card className="p-8 text-center text-sm text-muted"><Layers className="mx-auto mb-2 size-6" />Проектов нет.</Card>}</div>

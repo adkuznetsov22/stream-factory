@@ -9,7 +9,7 @@ const STATUS: Record<string, [string, Tone]> = { detected: ["в очереди",
   published: ["опубликован", "ok"], rejected: ["отклонён", "muted"], expired: ["отсеян", "muted"], error: ["ошибка", "err"] };
 const VIEWS = [["review", "Ждут решения"], ["", "Все"], ["published", "Опубликованы"], ["processing", "Собираются"], ["duplicates", "Дубли"], ["rejected", "Отклонены"], ["expired", "Отсеяны"], ["errors", "Ошибки"]] as const;
 const PUB: Record<string, [string, Tone]> = { queued: ["в очереди", "warn"], publishing: ["загружается", "info"], done: ["опубликован", "ok"], error: ["ошибка", "err"], deleted: ["удалён", "muted"] };
-const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+const fmt = (t: number) => { const a = Math.abs(t); return `${t < 0 ? "-" : ""}${Math.floor(a / 60)}:${(a % 60).toFixed(1).padStart(4, "0")}`; };
 
 function Thumb({ c }: { c: Clip }) {
   return c.has_file ? <img loading="lazy" decoding="async" src={`/media/${c.id}/thumb.jpg?v=${c.version}`} className="h-20 w-[45px] shrink-0 rounded object-cover bg-black" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
@@ -53,7 +53,7 @@ function Trim({ c, value, onChange }: { c: Clip; value: [number, number]; onChan
       : <div className="grid aspect-video place-items-center rounded-lg bg-black text-xs text-muted">превью исходника готовится…</div>}
     <div ref={bar} className="relative mt-3 h-14 select-none rounded-lg bg-bg">
       <svg className="absolute inset-0 h-full w-full" preserveAspectRatio="none" viewBox={`0 0 ${dur || 1} 1`}>
-        {hype.map(([t, v]) => <rect key={t} x={t} y={1 - v / max} width={1} height={v / max} fill="#ff3d8b" opacity=".35" />)}</svg>
+        {hype.map(([t, v]) => <rect key={t} x={t} y={1 - Math.max(v, 0) / max} width={1} height={Math.max(v, 0) / max} fill="#ff3d8b" opacity=".35" />)}</svg>
       <div className="absolute inset-y-0 rounded-md border-2 border-accent bg-accent/10" style={{ left: pct(value[0]), width: `calc(${pct(value[1])} - ${pct(value[0])})` }} />
       {[0, 1].map((i) => <div key={i} onPointerDown={drag(i as 0 | 1)} className="absolute inset-y-0 w-3 -translate-x-1/2 cursor-ew-resize rounded bg-accent" style={{ left: pct(value[i]) }} />)}
     </div>

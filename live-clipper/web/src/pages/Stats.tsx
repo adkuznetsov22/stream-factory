@@ -23,12 +23,12 @@ export default function Stats() {
       <Stat label="Клипов собрано" value={num(t?.clips ?? 0)} />
       <Stat label="Опубликовано" value={num(t?.published ?? 0)} sub={`${pct(t?.published ?? 0, t?.clips ?? 0)} от собранных`} tone="ok" />
       <Stat label="Отклонено вручную" value={num(t?.rejected ?? 0)} />
-      <Stat label="Просрочено без решения" value={num(t?.expired ?? 0)} tone={t && t.clips && t.expired / t.clips > 0.5 ? "warn" : undefined} sub={t && t.clips && t.expired / t.clips > 0.5 ? "очередь не успевают разбирать" : undefined} />
+      <Stat label="Отсеяно" value={num(t?.expired ?? 0)} sub="фильтры качества и просрочка без решения" />
     </div>
     <div className="grid gap-5 lg:grid-cols-2">
       <Card><CardHeader title="По стримерам" hint="Чьи клипы чаще доходят до публикации и набирают просмотры." />
         <div className="overflow-x-auto"><table className="w-full text-sm">
-          <thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Стример</th><th>Клипов</th><th>Опубл.</th><th>Отклон.</th><th>Просроч.</th><th>Ср. балл</th><th className="pr-4 text-right">Просмотры</th></tr></thead>
+          <thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Стример</th><th>Клипов</th><th>Опубл.</th><th>Отклон.</th><th>Отсеяно</th><th>Ср. балл</th><th className="pr-4 text-right">Просмотры</th></tr></thead>
           <tbody>{data?.by_streamer.map((r) => <tr key={r.login} className="border-t border-line"><td className="px-4 py-2 font-medium">{r.login}</td><td>{r.clips}</td><td className="text-ok">{r.published}</td><td>{r.rejected}</td><td className="text-muted">{r.expired}</td><td>{r.avg_score ?? "—"}</td><td className="pr-4 text-right tabular-nums">{num(r.views)}</td></tr>)}</tbody>
         </table>{data && !data.by_streamer.length && <div className="p-6 text-center text-sm text-muted">За этот период клипов нет.</div>}</div></Card>
       <Card><CardHeader title="По площадкам" hint="Сколько постов ушло и сколько просмотров они дали." />

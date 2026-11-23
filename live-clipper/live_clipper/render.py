@@ -37,7 +37,9 @@ async def run_ffmpeg(args: list[str], cwd: Path, timeout: float = FFMPEG_TIMEOUT
         await proc.wait()
         raise RuntimeError(f"ffmpeg завис и был остановлен через {timeout:.0f} с")
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {err.decode(errors='ignore')[-800:]}")
+        text = err.decode(errors="ignore")[-800:].strip()
+        raise RuntimeError(f"ffmpeg failed: {text}" if text else
+                           f"ffmpeg завершился с кодом {proc.returncode} без сообщения (обычно его убила система из-за нехватки памяти)")
 
 
 async def grab_frame(src: Path, out: Path, width: int = 960, at: float = 0.0):
