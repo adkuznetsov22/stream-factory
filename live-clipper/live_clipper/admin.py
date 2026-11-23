@@ -18,6 +18,7 @@ from .auth import ROLES, SESSION_DAYS, hash_password, make_token, parse_token, v
 from .config import EDITABLE, SECRET_FIELDS
 from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
 from .render import LAYOUTS
+from .store import COST_SQL
 from .titles import make_meta
 
 if TYPE_CHECKING:
@@ -149,9 +150,19 @@ def create_api(app: "App") -> FastAPI:
                       store._enc(json.dumps(hashlib.sha256(token.encode()).hexdigest())))
         return {"token": token}
 
+    def bridges() -> dict:
+        return kv_get("_bridges", {})
+
+    def owned_accounts(bridge_id: str):
+        """Account ids the named bridge reported; None for an old bridge that does not identify itself (it may take any job)."""
+        if not bridge_id:
+            return None
+        return {str(a.get("id")) for a in (bridges().get(bridge_id) or {}).get("accounts", [])}
+
     @api.get("/api/bridge/next")
-    def bridge_next():
-        return {"job": app.publisher.bridge_next()}
+    def bridge_next(request: Request):
+        bid = request.headers.get("x-bridge-id", "")[:60]
+        return {"job": app.publisher.bridge_next(owned_accounts(bid))}
 
     @api.get("/api/bridge/video/{clip_id}")
     def bridge_video(clip_id: int):
@@ -167,9 +178,21 @@ def create_api(app: "App") -> FastAPI:
         store.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, store._enc(json.dumps(value)))
 
     @api.post("/api/bridge/state")
-    def bridge_state(body: dict = Body()):
+    def bridge_state(request: Request, body: dict = Body()):
         """Heartbeat from the bridge: DeadSouls accounts and health in, pending cancel requests out."""
-        kv_set("_bridge_state", {"ts": time.time(), "accounts": body.get("accounts") or [], "health": body.get("health") or {}})
+        named = (request.headers.get("x-bridge-id") or body.get("bridge_id") or "")[:60]
+        bid = named or "main"
+        known = bridges()
+        accounts = body.get("accounts") or []
+        health = body.get("health") or {}
+        if not accounts and health.get("error") and bid in known:
+            accounts = known[bid].get("accounts", [])
+        known[bid] = {"ts": time.time(), "accounts": accounts, "health": health}
+        for old in [k for k, v in known.items() if time.time() - v["ts"] > 7 * 86400]:
+            known.pop(old)
+        kv_set("_bridges", known)
+        kv_set("_bridge_state", {"ts": time.time(), "health": health, "accounts": [
+            {**a, "bridge": b} for b, v in sorted(known.items()) for a in v["accounts"]]})
         # Reconcile publications whose bridge died mid-job: DeadSouls' own job list is the source of truth.
         for job in body.get("jobs") or []:
             if not job.get("id") or job.get("status") not in ("done", "failed", "cancelled"):
@@ -188,6 +211,7 @@ def create_api(app: "App") -> FastAPI:
                     app.publisher.note_outcome(pub["target_id"], False, err)
         done = {int(i) for i in body.get("cancel_done") or []}
         pending = [i for i in kv_get("_bridge_cancel", []) if i not in done]
+        mine = owned_accounts(named)
         for pub_id in done:
             pub = store.row("SELECT status FROM publications WHERE id = ?", pub_id)
             if pub and pub["status"] == "publishing":
@@ -195,8 +219,8 @@ def create_api(app: "App") -> FastAPI:
         kv_set("_bridge_cancel", pending)
         jobs = []
         for pub_id in pending:
-            pub = store.row("SELECT remote FROM publications WHERE id = ?", pub_id)
-            if pub and pub["remote"]:
+            pub = store.row("SELECT p.remote, t.config FROM publications p JOIN targets t ON t.id = p.target_id WHERE p.id = ?", pub_id)
+            if pub and pub["remote"] and (mine is None or str((pub["config"] or {}).get("account_id")) in mine):
                 jobs.append({"pub_id": pub_id, "job_id": pub["remote"]})
         return {"cancel": jobs}
 
@@ -254,7 +278,9 @@ def create_api(app: "App") -> FastAPI:
         known = {str(t["config"].get("account_id")): t["id"] for t in store.targets() if t["kind"] == "tiktok_bridge"}
         accounts = [{**a, "target_id": known.get(str(a.get("id")))} for a in st.get("accounts", [])]
         age = time.time() - st["ts"] if st.get("ts") else None
-        return {"online": age is not None and age < 90, "last_ping": st.get("ts"), "health": st.get("health"), "accounts": accounts}
+        pcs = [{"id": b, "online": time.time() - v["ts"] < 90, "last_ping": v["ts"], "accounts": len(v["accounts"]), "health": v["health"]}
+               for b, v in sorted(bridges().items())]
+        return {"online": age is not None and age < 90, "last_ping": st.get("ts"), "health": st.get("health"), "accounts": accounts, "bridges": pcs}
 
     @api.post("/api/bridge-import")
     def bridge_import(body: dict = Body(default={})):
@@ -842,6 +868,8 @@ def create_api(app: "App") -> FastAPI:
             out["auto_discover"] = int(bool(body["auto_discover"]))
         if "goal_views_day" in body:
             out["goal_views_day"] = max(0, int(body["goal_views_day"] or 0)) or None
+        if "fixed_cost_month" in body:
+            out["fixed_cost_month"] = max(0.0, float(body["fixed_cost_month"] or 0)) or None
         if "ai_budget_day" in body:
             out["ai_budget_day"] = max(0.0, float(body["ai_budget_day"] or 0)) or None
         if "profile" in body:
@@ -873,8 +901,10 @@ def create_api(app: "App") -> FastAPI:
             with_views = [x for x in posts if x["views"] is not None]
             views = sum(x["views"] for x in with_views)
             gain = sum(max((x["cur"] if x["cur"] is not None else x["views"]) - x["base"], 0) for x in with_views)
-            usd = store.row("SELECT COALESCE(SUM(CAST(json_extract(judge, '$.cost') AS REAL)), 0) AS usd FROM clips "
-                            "WHERE judge IS NOT NULL AND COALESCE(project_id, ?) = ? AND created_at > ?", dflt, pid, since)["usd"]
+            usd = store.row("SELECT COALESCE(SUM(%s), 0) AS usd FROM clips WHERE COALESCE(project_id, ?) = ? AND created_at > ?" % COST_SQL,
+                            dflt, pid, since)["usd"]
+            fixed = (p.get("fixed_cost_month") or 0) * days / 30
+            total = usd * rate + fixed
             daily: dict = {}
             for x in posts:
                 d = time.strftime("%m-%d", time.gmtime((x["done_at"] or 0) + 3 * 3600))
@@ -886,8 +916,9 @@ def create_api(app: "App") -> FastAPI:
                         **c, "posts": len(posts), "posts_with_views": len(with_views), "views": views,
                         "avg_views": round(views / len(with_views)) if with_views else None, "gain_24h": gain,
                         "goal_pct": round(gain / goal * 100) if goal else None,
-                        "ai_usd": round(usd, 3), "ai_rub": round(usd * rate), "ai_day_usd": round(app.ai_spent_day(pid), 3),
-                        "cost_per_1000_rub": round(usd * rate / (views / 1000), 1) if views else None,
+                        "ai_usd": round(usd, 3), "ai_rub": round(usd * rate), "fixed_rub": round(fixed), "total_rub": round(total),
+                        "fixed_cost_month": p.get("fixed_cost_month"), "ai_day_usd": round(app.ai_spent_day(pid), 3),
+                        "cost_per_1000_rub": round(total / (views / 1000), 1) if views else None,
                         "daily": sorted(daily.values(), key=lambda r: r["day"])})
         return {"days": days, "usd_rub": rate, "projects": out}
 

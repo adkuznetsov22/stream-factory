@@ -100,6 +100,7 @@ async def make_meta(client: httpx.AsyncClient, s: Settings, login: str, name: st
                     transcript: str, chat: list[str], ctx: dict | None = None) -> dict:
     """overlay (text on video), title and description; links and hashtags are added per platform template."""
     ctx = ctx or profiles.context(None)
+    cost = None
     meta = fallback(name, transcript, ctx["topic"])
     if s.openrouter_api_key:
         try:
@@ -118,11 +119,15 @@ async def make_meta(client: httpx.AsyncClient, s: Settings, login: str, name: st
                 timeout=20,
             )
             r.raise_for_status()
-            content = r.json()["choices"][0]["message"]["content"]
+            body = r.json()
+            cost = (body.get("usage") or {}).get("cost")
+            content = body["choices"][0]["message"]["content"]
             data = json.loads(re.search(r"\{.*\}", content, re.S).group(0))
             meta.update({k: str(v) for k, v in data.items() if k in meta and v})
         except Exception:
             log.exception("llm title failed, using fallback")
     meta = {k: clean(v) for k, v in meta.items()}
     meta["title"] = meta["title"][:95]
+    if cost:
+        meta["cost"] = cost
     return meta

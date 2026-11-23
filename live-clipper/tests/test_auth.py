@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -755,3 +756,59 @@ def test_project_report_budget_and_scope():
 
 
 test_project_report_budget_and_scope()
+
+
+def test_multi_bridge_and_costs():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        token = c.post("/api/bridge-token").json()["token"]
+        owner = dict(c.cookies)
+        H = lambda bid=None: {"Authorization": f"Bearer {token}", **({"X-Bridge-Id": bid} if bid else {})}
+        c.cookies.clear()
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
+
+        def target(acc):
+            t = a.store.add_target(kind="tiktok_bridge", name=acc, mode="manual", config={"account_id": acc})
+            a.store.update_target(t, enabled=1, check_ok=1)
+            cid = a.store.add("buster", 0, 1, 5.0)
+            a.store.update(cid, status="ready", path=str(d / "clip.mp4"), meta={}, created_at=time.time())
+            return t, a.store.add_publication(cid, t)
+
+        tA, pA = target("A1")
+        tB, pB = target("B1")
+        c.post("/api/bridge/state", headers=H("pcA"), json={"accounts": [{"id": "A1", "name": "alpha"}], "health": {"status": "ok"}})
+        c.post("/api/bridge/state", headers=H("pcB"), json={"accounts": [{"id": "B1", "name": "beta"}], "health": {"status": "ok"}})
+        job = c.get("/api/bridge/next", headers=H("pcB")).json()["job"]
+        assert job["account_id"] == "B1", job
+        assert c.get("/api/bridge/next", headers=H("pcB")).json()["job"] is None, "pcB must not take pcA's account"
+        job = c.get("/api/bridge/next", headers=H("pcA")).json()["job"]
+        assert job["account_id"] == "A1", job
+        c.post("/api/bridge/state", headers=H("pcA"), json={"accounts": [], "health": {"error": "DeadSouls closed"}})
+        assert any(x["id"] == "A1" for x in c.get("/api/bridge-info", cookies=owner).json()["accounts"]), "accounts survive a DeadSouls hiccup"
+        info = c.get("/api/bridge-info", cookies=owner).json()
+        assert {b["id"] for b in info["bridges"]} == {"pcA", "pcB"}, info
+        assert {x["id"]: x["bridge"] for x in info["accounts"]} == {"A1": "pcA", "B1": "pcB"}, info
+        a.store.update_publication(pA, remote="JOB-A", status="publishing")
+        a.store.update_publication(pB, remote="JOB-B", status="publishing")
+        kv = lambda: a.store.get_settings()
+        a.store.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", "_bridge_cancel", a.store._enc(json.dumps([pA, pB])))
+        cancel = c.post("/api/bridge/state", headers=H("pcB"), json={"accounts": [{"id": "B1"}], "health": {"status": "ok"}}).json()["cancel"]
+        assert [x["job_id"] for x in cancel] == ["JOB-B"], cancel
+        # costs: title generation cost counts next to the judge, fixed costs are spread over the period
+        gta = a.default_project_id
+        c.cookies.update(owner)
+        c.put(f"/api/projects/{gta}", json={"fixed_cost_month": 3000})
+        cid = a.store.add("buster", 0, 1, 5.0)
+        a.store.update(cid, project_id=gta, judge={"virality": 60, "cost": 0.03}, meta={"title": "x", "cost": 0.01}, created_at=time.time())
+        pid = a.store.add_publication(cid, tA)
+        a.store.update_publication(pid, status="done", done_at=time.time())
+        a.store.update_publication(pid, views=2000)
+        p = next(x for x in c.get("/api/projects/report?days=30").json()["projects"] if x["id"] == gta)
+        assert p["ai_usd"] == 0.04 and p["fixed_rub"] == 3000, p
+        assert p["total_rub"] == round(0.04 * a.s.usd_rub + 3000) and p["cost_per_1000_rub"] == round((0.04 * a.s.usd_rub + 3000) / 2, 1), p
+        print("ok: multi bridge, costs")
+
+
+test_multi_bridge_and_costs()

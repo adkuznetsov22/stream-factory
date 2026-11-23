@@ -6,12 +6,14 @@ One clip goes to one account exactly once; limits, intervals and quiet hours are
   export CLIPPER_URL=https://your-panel
   export CLIPPER_BRIDGE_TOKEN=<token from the panel: Площадки -> Мост TikTok>
   export DEADSOULS_TIKTOK_API_KEY=<publish key from the DeadSouls API tab>
+  export BRIDGE_ID=pc-1        # optional name of this computer (default: its hostname); needed when DeadSouls runs on several computers
   python3 deadsouls_bridge.py
 """
 import http.client
 import json
 import os
 import secrets
+import socket
 import sys
 import tempfile
 import time
@@ -21,12 +23,13 @@ from pathlib import Path
 PANEL = os.environ.get("CLIPPER_URL", "").rstrip("/")
 PANEL_TOKEN = os.environ.get("CLIPPER_BRIDGE_TOKEN", "")
 DS_KEY = os.environ.get("DEADSOULS_TIKTOK_API_KEY", "")
+BRIDGE_ID = (os.environ.get("BRIDGE_ID") or socket.gethostname() or "main")[:60]
 POLL_SEC, JOB_TIMEOUT_SEC = 20, 1800
 
 
 def panel(method: str, path: str, body: dict | None = None):
     req = urllib.request.Request(PANEL + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Authorization": f"Bearer {PANEL_TOKEN}", "Content-Type": "application/json"})
+                                 headers={"Authorization": f"Bearer {PANEL_TOKEN}", "Content-Type": "application/json", "X-Bridge-Id": BRIDGE_ID})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 
@@ -119,14 +122,14 @@ def heartbeat(cancel_done: list[int]) -> list[dict]:
     except Exception as e:
         accounts, health, jobs = [], {"error": str(e)[:200]}, []
     slim = [{"id": j.get("id"), "status": j.get("status"), "errorCode": j.get("errorCode"), "error": j.get("error")} for j in jobs]
-    return panel("POST", "/api/bridge/state", {"accounts": accounts, "health": health, "jobs": slim, "cancel_done": cancel_done}).get("cancel", [])
+    return panel("POST", "/api/bridge/state", {"bridge_id": BRIDGE_ID, "accounts": accounts, "health": health, "jobs": slim, "cancel_done": cancel_done}).get("cancel", [])
 
 
 def main() -> int:
     if not (PANEL and PANEL_TOKEN and DS_KEY):
         print("Задайте CLIPPER_URL, CLIPPER_BRIDGE_TOKEN и DEADSOULS_TIKTOK_API_KEY")
         return 2
-    print("Мост запущен. Ctrl+C — остановить.")
+    print(f"Мост «{BRIDGE_ID}» запущен. Ctrl+C — остановить.")
     cancelled: list[int] = []
     last_beat = 0.0
     while True:

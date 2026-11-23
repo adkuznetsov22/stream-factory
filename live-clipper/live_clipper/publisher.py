@@ -155,19 +155,29 @@ class Publisher:
         return tasks
 
     def check_bridge_alive(self):
-        """Posts wait for the local bridge: say so when it has been silent for 5 minutes while something is queued."""
-        waiting = self.store.row("SELECT COUNT(*) AS n FROM publications p JOIN targets t ON t.id = p.target_id "
-                                 "WHERE t.kind = 'tiktok_bridge' AND p.status IN ('queued', 'publishing')")["n"]
-        ts = (self.store.get_settings().get("_bridge_state") or {}).get("ts")
-        if waiting and (not ts or time.time() - ts > 300):
-            self.app.monitor.alert("bridge", f"Мост DeadSouls не на связи, в очереди публикаций: {waiting}. Запущен ли мост и открыт ли DeadSouls?")
+        """Posts wait for a local bridge: say so, per computer, when it has been silent for 5 minutes while something is queued for its accounts."""
+        bridges = self.store.get_settings().get("_bridges") or {}
+        owner = {str(a.get("id")): b for b, v in bridges.items() for a in v.get("accounts", [])}
+        waiting: dict = {}
+        for p in self.store.rows("SELECT t.config FROM publications p JOIN targets t ON t.id = p.target_id "
+                                 "WHERE t.kind = 'tiktok_bridge' AND p.status IN ('queued', 'publishing')"):
+            bid = owner.get(str((p["config"] or {}).get("account_id")), "")
+            waiting[bid] = waiting.get(bid, 0) + 1
+        last = (self.store.get_settings().get("_bridge_state") or {}).get("ts")
+        for bid, n in waiting.items():
+            ts = bridges[bid]["ts"] if bid in bridges else last
+            if not ts or time.time() - ts > 300:
+                who = f" «{bid}»" if bid else ""
+                self.app.monitor.alert(f"bridge:{bid}", f"Мост DeadSouls{who} не на связи, в очереди публикаций: {n}. Запущен ли мост и открыт ли DeadSouls на этом компьютере?")
 
-    def bridge_next(self) -> dict | None:
+    def bridge_next(self, owned: set | None = None) -> dict | None:
         """Next post for the local DeadSouls bridge: one account, one clip that has never been posted anywhere."""
         if self.app.s.publish_paused:
             return None
         for t in self.store.targets(enabled_only=True):
             if t["kind"] != "tiktok_bridge" or t["id"] in self.busy or self.quiet_until(t) or t.get("acct_state") in BLOCKED_STATES:
+                continue
+            if owned is not None and str(t["config"].get("account_id", "")) not in owned:
                 continue
             if self.store.row("SELECT 1 AS x FROM publications WHERE target_id = ? AND status = 'publishing'", t["id"]):
                 continue

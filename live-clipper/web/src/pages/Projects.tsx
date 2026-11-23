@@ -5,7 +5,7 @@ import { Badge, Button, Card, Field, Input, PageHeader, Select, Textarea, Toggle
 
 type Profile = { genre: string; topic: string; moments: string; titles: string; judge_notes: string; safety_notes: string; glossary: string[] };
 type Presets = { presets: Record<string, { label: string; moments: string; titles: string }>; defaults: Record<string, any> };
-type P = { goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
+type P = { fixed_cost_month: number | null; goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
 
 function Words({ value, onChange, plain }: { value: string[]; onChange: (v: string[]) => void; plain?: boolean }) {
   const [t, setT] = useState("");
@@ -51,6 +51,7 @@ function ProjectCard({ p, presets, onChange }: { p: P; presets?: Presets; onChan
       <Field label="Макс. стримов одновременно"><Input type="number" min={1} max={50} value={f.max_streams} onChange={(e) => setF({ ...f, max_streams: +e.target.value })} /></Field>
       <Field label="Цель: просмотров в сутки" hint="Статистика сравнивает с ней прирост за 24 часа"><Input type="number" min={0} value={f.goal_views_day ?? ""} placeholder="не задана" onChange={(e) => setF({ ...f, goal_views_day: e.target.value ? +e.target.value : null })} /></Field>
       <Field label="Лимит ИИ в сутки, $" hint="Исчерпан — новые клипы без оценки судьи (публикуете вручную). Пусто — без лимита"><Input type="number" min={0} step={0.5} value={f.ai_budget_day ?? ""} placeholder="без лимита" onChange={(e) => setF({ ...f, ai_budget_day: e.target.value ? +e.target.value : null })} /></Field>
+      <Field label="Прочие расходы, ₽/мес" hint="Сервер, аккаунты, софт — доля этого проекта. Входит в цену 1000 просмотров"><Input type="number" min={0} value={f.fixed_cost_month ?? ""} placeholder="не учитывать" onChange={(e) => setF({ ...f, fixed_cost_month: e.target.value ? +e.target.value : null })} /></Field>
       <div className="flex items-end"><Toggle checked={f.auto_discover} onChange={(v) => setF({ ...f, auto_discover: v })} label="Искать стримы по категории автоматически" /></div>
     </div>
     <div className="border-t border-line">

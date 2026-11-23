@@ -25,7 +25,7 @@ from .judge import merge_safety, safe_judge, safe_verify_clean
 from .titles import PROFANITY
 from .publisher import Publisher
 from .render import LAYOUTS, RenderSpec, Transcriber, cut_source, grab_frame, render_clip
-from .store import Store
+from .store import COST_SQL, Store
 from . import profiles
 from .titles import make_meta
 from .twitch import LiveStream, live_users
@@ -208,8 +208,8 @@ class App:
         if hit and time.time() - hit[0] < 60:
             return hit[1]
         usd = self.store.row(
-            "SELECT COALESCE(SUM(CAST(json_extract(judge, '$.cost') AS REAL)), 0) AS usd FROM clips "
-            "WHERE judge IS NOT NULL AND COALESCE(project_id, ?) = ? AND created_at > ?", self.default_project_id, pid, time.time() - 86400)["usd"]
+            "SELECT COALESCE(SUM(%s), 0) AS usd FROM clips "
+            "WHERE COALESCE(project_id, ?) = ? AND created_at > ?" % COST_SQL, self.default_project_id, pid, time.time() - 86400)["usd"]
         self._spent[pid] = (time.time(), usd)
         return usd
 

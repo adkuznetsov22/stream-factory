@@ -51,7 +51,7 @@ COLUMNS = {
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0"},
     "streamers": {"project_id": "INTEGER"},
-    "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL"},
+    "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
@@ -73,6 +73,8 @@ def _decode(row: dict) -> dict:
     return row
 
 
+# AI spend of a clip: judge plus title generation, in USD as reported by the provider
+COST_SQL = "(COALESCE(CAST(json_extract(judge, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost') AS REAL), 0))"
 SECRET_SETTINGS = {"openai_api_key", "openrouter_api_key"}
 
 

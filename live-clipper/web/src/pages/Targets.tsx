@@ -83,12 +83,14 @@ export default function Targets() {
   const { data, reload } = useApi<any>("/api/targets"); const { run } = useAction();
   const defaults: Record<Kind, any> = { telegram: { daily_limit: 100, min_score: 8, min_interval_min: 5 }, vk: { daily_limit: 50, min_score: 9, min_interval_min: 10 }, youtube: { daily_limit: 6, min_score: 12, min_interval_min: 60 }, tiktok_bridge: { daily_limit: 2, min_score: 12, min_interval_min: 120 } };
   const add = (kind: Kind) => run("add", () => api("/api/targets", { body: { kind, name: KIND_LABEL[kind], mode: "auto", ...defaults[kind], config: {} } })).then(reload);
-  const bridge = useApi<{ online: boolean; last_ping: number | null; health: any; accounts: { id: string; name?: string; status?: string; accountGroup?: string; target_id: number | null }[] }>("/api/bridge-info");
+  const bridge = useApi<{ online: boolean; last_ping: number | null; health: any; bridges?: { id: string; online: boolean; accounts: number }[]; accounts: { id: string; name?: string; status?: string; accountGroup?: string; bridge?: string; target_id: number | null }[] }>("/api/bridge-info");
   const bridgeCard = bridge.data && (bridge.data.last_ping || bridge.data.accounts.length) ? <Card className="mb-5"><CardHeader title="Аккаунты DeadSouls"
-    right={<div className="flex items-center gap-2"><Badge tone={bridge.data.online ? "ok" : "err"}>{bridge.data.online ? "мост на связи" : "мост не на связи"}</Badge>
+    right={<div className="flex items-center gap-2">{(bridge.data.bridges?.length ?? 0) > 1
+        ? bridge.data.bridges!.map((b) => <Badge key={b.id} tone={b.online ? "ok" : "err"} title={`${b.accounts} аккаунтов`}>{b.id}: {b.online ? "на связи" : "не на связи"}</Badge>)
+        : <Badge tone={bridge.data.online ? "ok" : "err"}>{bridge.data.online ? "мост на связи" : "мост не на связи"}</Badge>}
       <Button size="sm" disabled={!bridge.data.accounts.some((a) => !a.target_id)} onClick={() => run("imp", () => api<{ created: number }>("/api/bridge-import", { body: {} }), "Аккаунты добавлены как площадки (выключены)").then(() => { bridge.reload(); reload(); })}>Добавить все как площадки</Button></div>} />
     <div className="divide-y divide-line">{bridge.data.accounts.map((a) => <div key={a.id} className="flex items-center gap-3 px-4 py-2 text-sm"><span className="font-medium">{a.name || a.id}</span><span className="text-muted">{a.id}</span>
-      {a.accountGroup && <Badge>{a.accountGroup}</Badge>}<span className="flex-1" />{a.status && <Badge tone={/ok|active|ready/i.test(a.status) ? "ok" : "warn"}>{a.status}</Badge>}
+      {a.accountGroup && <Badge>{a.accountGroup}</Badge>}{(bridge.data?.bridges?.length ?? 0) > 1 && a.bridge && <Badge tone="muted" title="Компьютер, на котором работает этот аккаунт">ПК {a.bridge}</Badge>}<span className="flex-1" />{a.status && <Badge tone={/ok|active|ready/i.test(a.status) ? "ok" : "warn"}>{a.status}</Badge>}
       {a.target_id ? <Badge tone="info">площадка создана</Badge> : <Badge>нет площадки</Badge>}</div>)}
       {!bridge.data.accounts.length && <div className="p-4 text-sm text-muted">Мост на связи, но DeadSouls не вернул аккаунты: проверьте, что API включён и ключ верный.</div>}</div></Card> : null;
   return <>
