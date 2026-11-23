@@ -49,6 +49,7 @@ COLUMNS = {
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0"},
     "streamers": {"project_id": "INTEGER"},
+    "projects": {"profile": "TEXT", "overrides": "TEXT"},
     "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
@@ -57,7 +58,7 @@ INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_login ON clips (login, created_at)",
     "CREATE INDEX IF NOT EXISTS pub_clip ON publications (clip_id)",
 ]
-JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags"}
+JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags", "profile", "overrides"}
 
 
 def _decode(row: dict) -> dict:

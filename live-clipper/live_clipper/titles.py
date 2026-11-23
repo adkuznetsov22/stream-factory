@@ -4,11 +4,13 @@ import re
 
 import httpx
 
+from . import profiles
 from .config import Settings
 
 log = logging.getLogger(__name__)
 
-PROMPT = """Ты делаешь вирусные шортсы по GTA 6 из стримов русскоязычных стримеров.
+PROMPT = """Ты делаешь вирусные шортсы по теме «{topic}» из стримов для {audience}.
+Что цепляет в заголовках этого проекта: {titles}.{glossary}
 Стример: {name}. Название стрима: {stream_title}
 Речь в клипе: {transcript}
 Реакция чата: {chat}
@@ -84,19 +86,21 @@ def short_description(transcript: str, phrase: str) -> str:
     return " ".join(out) or phrase
 
 
-def fallback(name: str, transcript: str) -> dict:
+def fallback(name: str, transcript: str, topic: str = "") -> dict:
     phrase = best_phrase(transcript)
-    overlay = shorten(phrase) or f"{name} в GTA 6"
-    title = f"{name} в GTA 6" + (f": «{shorten(phrase, 12, 70)}»" if phrase else " 😂")
+    where = f" в {topic}" if topic else ""
+    overlay = shorten(phrase) or f"{name}{where}"
+    title = f"{name}{where}" + (f": «{shorten(phrase, 12, 70)}»" if phrase else " 😂")
     up = lambda x: x[:1].upper() + x[1:]
     return {"overlay": up(overlay)[:40], "title": title[:95],
             "description": re.sub(r"(^|[.!?…]\s+)(\w)", lambda m: m.group(1) + m.group(2).upper(), short_description(transcript, phrase))}
 
 
 async def make_meta(client: httpx.AsyncClient, s: Settings, login: str, name: str, stream_title: str,
-                    transcript: str, chat: list[str]) -> dict:
+                    transcript: str, chat: list[str], ctx: dict | None = None) -> dict:
     """overlay (text on video), title and description; links and hashtags are added per platform template."""
-    meta = fallback(name, transcript)
+    ctx = ctx or profiles.context(None)
+    meta = fallback(name, transcript, ctx["topic"])
     if s.openrouter_api_key:
         try:
             r = await client.post(
@@ -106,7 +110,8 @@ async def make_meta(client: httpx.AsyncClient, s: Settings, login: str, name: st
                     "model": s.openrouter_model,
                     "messages": [{"role": "user", "content": PROMPT.format(
                         name=name, stream_title=stream_title, transcript=transcript[:1500] or "-",
-                        chat=" | ".join(chat[:40])[:1500] or "-",
+                        chat=" | ".join(chat[:40])[:1500] or "-", topic=ctx["topic"], audience=ctx["audience"], titles=ctx["titles"],
+                        glossary=f" Имена, команды и термины (пиши точно): {ctx['glossary']}." if ctx["glossary"] else "",
                     )}],
                     "temperature": 0.8,
                 },

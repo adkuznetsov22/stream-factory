@@ -26,6 +26,7 @@ from .titles import PROFANITY
 from .publisher import Publisher
 from .render import LAYOUTS, RenderSpec, Transcriber, cut_source, grab_frame, render_clip
 from .store import Store
+from . import profiles
 from .titles import make_meta
 from .twitch import LiveStream, live_users
 
@@ -44,6 +45,15 @@ class LogBuffer(logging.Handler):
         self.records.append({"ts": record.created, "level": record.levelname, "name": record.name, "msg": msg})
 
 
+class _ProjectView:
+    """Settings as seen by one channel: global values with its project's overrides, re-read on every access."""
+    def __init__(self, app: "App", project_id):
+        self._app, self._project_id = app, project_id
+
+    def __getattr__(self, name):
+        return getattr(self._app.cfg(self._project_id()), name)
+
+
 class Channel:
     def __init__(self, stream: LiveStream, app: "App", project_id: int | None = None):
         self.stream = stream
@@ -52,7 +62,7 @@ class Channel:
         self.started = time.time()
         self.last_preview = 0.0
         self.chat = ChatMonitor(stream.login, keep_seconds=app.s.buffer_seconds)
-        self.detector = Detector(stream.login, self.chat, app.s,
+        self.detector = Detector(stream.login, self.chat, _ProjectView(app, lambda: self.project_id),
                                  sensitivity=lambda: app.profile(stream.login).get("sensitivity") or 1.0)
         self.recorder = Recorder(stream.login, app.s, on_segment=app.on_segment)
         self.tasks = [asyncio.create_task(self.recorder.run()), asyncio.create_task(self.chat.run())]
@@ -68,6 +78,7 @@ class App:
     def __init__(self, s: Settings):
         self.s = s
         self.channels: dict[str, Channel] = {}
+        self._cfg: dict = {}
         self.queue: asyncio.Queue[tuple] = asyncio.Queue()
         self.rendering: set[int] = set()
         s.data_dir.mkdir(parents=True, exist_ok=True)
@@ -176,6 +187,21 @@ class App:
                 await grab_frame(seg.path, self.previews / f"{login}.jpg")
         except Exception:
             log.debug("[%s] segment analysis failed", login, exc_info=True)
+
+    def cfg(self, project_id) -> Settings:
+        """Global settings with the project's own overrides (cached for a few seconds)."""
+        pid = project_id or self.default_project_id
+        hit = self._cfg.get(pid)
+        if hit and time.time() - hit[0] < 5:
+            return hit[1]
+        project = self.store.project(pid)
+        over = profiles.clean_overrides((project or {}).get("overrides"), LAYOUTS)
+        cfg = self.s.model_copy(update=over) if over else self.s
+        self._cfg[pid] = (time.time(), cfg)
+        return cfg
+
+    def project_ctx(self, project_id) -> dict:
+        return profiles.context(self.store.project(project_id or self.default_project_id))
 
     def project_settings(self, project: dict) -> Settings:
         pid = project["id"]
@@ -291,8 +317,9 @@ class App:
                 log.info("клип #%d пропущен: ждал рендер %.0f с", clip_id, time.time() - queued_at)
                 continue
             row = self.store.clip(clip_id)
-            if kind == "new" and row and not row["manual"] and (row["source"] or "detector") == "detector" and row["score"] < self.s.process_min_score:
-                self.store.update(clip_id, status="expired", error=f"слабый сигнал детектора: {row['score']:.1f} ниже {self.s.process_min_score:.1f}")
+            floor = self.cfg(row["project_id"] if row else None).process_min_score
+            if kind == "new" and row and not row["manual"] and (row["source"] or "detector") == "detector" and row["score"] < floor:
+                self.store.update(clip_id, status="expired", error=f"слабый сигнал детектора: {row['score']:.1f} ниже {floor:.1f}")
                 continue
             self.rendering.add(clip_id)
             self.store.update(clip_id, status="rendering")
@@ -310,19 +337,22 @@ class App:
 
     def spec(self, clip: dict) -> RenderSpec:
         e, prof = clip["edit"], self.profile(clip["login"])
-        layout = e.get("layout") or prof.get("layout") or self.s.layout
+        cfg = self.cfg(clip.get("project_id"))
+        layout = e.get("layout") or prof.get("layout") or cfg.layout
         return RenderSpec(
             trim_start=e["trim_start"], trim_end=e["trim_end"], overlay=e.get("overlay", ""),
             credit=f"twitch.tv/{clip['login']}", layout=layout,
             facecam=e.get("facecam") or prof.get("facecam"),
             subtitles=e.get("subtitles", self.s.subtitles), lines=clip["subs"] or [],
-            blur=e.get("blur") or [], mute=e.get("mute") or [], teaser=e.get("teaser") if self.s.cold_open else None,
+            blur=e.get("blur") or [], mute=e.get("mute") or [], teaser=e.get("teaser") if cfg.cold_open else None,
         )
 
     async def process(self, clip_id: int, m: Moment, detected_at: float):
         ch = self.channels.get(m.login)
         if not ch:
             raise RuntimeError("стрим уже не пишется")
+        pid = getattr(ch, "project_id", None)
+        cfg, ctx = self.cfg(pid), self.project_ctx(pid)
         pad = self.s.source_padding
         deadline = time.time() + 90
         while ch.recorder.latest_wall < m.end + 1 and time.time() < deadline:
@@ -339,22 +369,22 @@ class App:
         t["transcribed"] = time.time()
         row = self.store.clip(clip_id)
         if (self.s.subtitles and not row["manual"] and (row["source"] or "detector") != "crowd"
-                and len(transcript.split()) < self.s.min_speech_words):
+                and len(transcript.split()) < cfg.min_speech_words):
             self.store.update(clip_id, status="expired", error=f"почти без речи ({len(transcript.split())} слов): не интересно без комментариев")
             return
         st = ch.stream
-        meta = await make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat)
+        meta = await make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx)
         edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": meta["overlay"],
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]
         hot = [(sc, sec) for sec, sc in hype if trim[0] + 8 <= sec <= trim[1] - 3]
-        if self.s.cold_open and hot:
+        if cfg.cold_open and hot:
             top = max(hot)[1]
             edit["teaser"] = [round(top - 1.0, 2), round(top + 2.0, 2)]
         titles = [r["title"] for r in self.store.rows("SELECT title FROM viewer_clips WHERE clip_id = ?", clip_id)]
         safety = heuristic_safety(transcript, m.chat, titles)
-        verdict = await safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles)
+        verdict = await safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx)
         t["judged"] = time.time()
         if verdict:
             safety = merge_safety(safety, verdict)
@@ -370,7 +400,7 @@ class App:
         edit["mute"] = [[ln["start"] - 0.15, ln["end"] + 0.15] for ln in lines if PROFANITY.search(ln["text"])]
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
-        skip = None if row["manual"] else self.skip_reason(verdict)
+        skip = None if row["manual"] else self.skip_reason(verdict, cfg)
         if skip:
             self.store.update(clip_id, status="expired", error=skip, title=meta["title"], meta=meta, transcript=transcript, updated_at=time.time())
             return
@@ -387,8 +417,8 @@ class App:
         reasons = {**(self.store.clip(clip_id)["reasons"] or {}), "hype": hype}
         status, note = "ready", None
         virality = (verdict or {}).get("virality")
-        if virality is not None and virality < self.s.auto_skip_virality and not self.store.clip(clip_id)["manual"]:
-            status, note = "expired", f"слабый клип: оценка судьи {virality:.0f} ниже порога {self.s.auto_skip_virality:.0f}"
+        if virality is not None and virality < cfg.auto_skip_virality and not self.store.clip(clip_id)["manual"]:
+            status, note = "expired", f"слабый клип: оценка судьи {virality:.0f} ниже порога {cfg.auto_skip_virality:.0f}"
         self.store.update(clip_id, status=status, title=meta["title"], meta=meta, transcript=transcript,
                           path=str(video), timings=timings, reasons=reasons, updated_at=time.time(), error=note)
         log.info("клип #%d %s готов через %.0f с после момента", clip_id, m.login, timings["ready"])
@@ -403,14 +433,15 @@ class App:
         except Exception:
             log.warning("не удалось сделать превью исходника %s", clip_dir.name)
 
-    def skip_reason(self, verdict: dict | None) -> str | None:
+    def skip_reason(self, verdict: dict | None, cfg: Settings | None = None) -> str | None:
         """Weak or unsafe clips are dropped before the expensive render."""
+        cfg = cfg or self.s
         if not verdict:
             return None
         v, hook = verdict.get("virality"), verdict.get("hook")
-        if v is not None and v < self.s.auto_skip_virality:
-            return f"слабый клип: оценка судьи {v:.0f} ниже порога {self.s.auto_skip_virality:.0f}"
-        if hook is not None and hook < self.s.min_hook:
+        if v is not None and v < cfg.auto_skip_virality:
+            return f"слабый клип: оценка судьи {v:.0f} ниже порога {cfg.auto_skip_virality:.0f}"
+        if hook is not None and hook < cfg.min_hook:
             return f"слабый хук: {hook:.0f} из 10, начало не цепляет"
         for cat, item in (verdict.get("safety") or {}).items():
             if cat in ("sexual", "minors", "hate", "violence_real") and (item or {}).get("level", 0) >= 3:

@@ -662,3 +662,42 @@ def test_bridge_target_check_validates_account_id():
 
 
 test_bridge_target_check_validates_account_id()
+
+
+def test_project_profile_and_overrides():
+    import time
+    from live_clipper import profiles
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        gta = a.default_project_id
+        ctx = a.project_ctx(gta)
+        assert "violence_real" in ctx["safety_note"] and "GTA 6" not in ctx["audience"], ctx
+        r = c.post("/api/projects", json={"name": "CS Major"})
+        assert r.status_code == 200, r.text
+        cs = r.json()["id"]
+        r = c.put(f"/api/projects/{cs}", json={
+            "profile": {"genre": "esports", "topic": "CS2 Major", "glossary": ["NAVI", "s1mple", " "], "titles": "", "bogus": "x"},
+            "overrides": {"trigger_score": 7, "min_hook": 99, "hashtags": ["#cs2", "major"], "cooldown": "", "evil": 1, "layout": "nope"}})
+        assert r.status_code == 200, r.text
+        p = r.json()
+        assert p["profile"]["genre"] == "esports" and p["profile"]["glossary"] == ["NAVI", "s1mple"], p["profile"]
+        assert p["overrides"] == {"trigger_score": 7.0, "min_hook": 10.0, "hashtags": ["#cs2", "major"]}, p["overrides"]
+        ctx = a.project_ctx(cs)
+        assert ctx["topic"] == "CS2 Major" and "клатч" in ctx["moments"] and "NAVI" in ctx["glossary"], ctx
+        assert a.cfg(cs).trigger_score == 7.0 and a.cfg(cs).hashtags == ["#cs2", "major"]
+        assert a.cfg(gta).trigger_score == a.s.trigger_score, "the other project must keep global values"
+        assert a.cfg(gta).hashtags == a.s.hashtags
+        from live_clipper.app import _ProjectView
+        ch = type("Ch", (), {"project_id": cs})()
+        view = _ProjectView(a, lambda: ch.project_id)
+        assert view.trigger_score == 7.0
+        ch.project_id = gta
+        assert view.trigger_score == a.s.trigger_score
+        assert "CS2 Major" in __import__("live_clipper.titles", fromlist=["x"]).fallback("Nick", "клатч один против троих", ctx["topic"])["title"]
+        assert a.skip_reason({"virality": 90, "hook": 10}, a.cfg(cs)) is None
+        assert "слабый хук" in a.skip_reason({"virality": 90, "hook": 5}, a.cfg(cs)), "the project override raises the hook bar"
+        print("ok: project profile, overrides, per-channel view")
+
+
+test_project_profile_and_overrides()

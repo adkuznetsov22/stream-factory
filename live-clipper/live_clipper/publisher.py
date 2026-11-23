@@ -189,7 +189,7 @@ class Publisher:
             self.store.update_publication(pub["id"], variant=variant)
             post = self.post_for(t, clip)
             prof = self.app.profile(clip["login"])
-            tags = list(dict.fromkeys(list(self.app.s.hashtags) + list(prof.get("hashtags") or [])))
+            tags = list(dict.fromkeys(list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or [])))
             sched = self.store.row("SELECT scheduled_at FROM publications WHERE id = ?", pub["id"])["scheduled_at"]
             run_at = datetime.fromtimestamp(sched, timezone.utc).isoformat().replace("+00:00", "Z") if sched and sched > time.time() + 60 else None
             return {"pub_id": pub["id"], "attempt": attempts, "device_pool": t["config"].get("device_pool") or None,
@@ -255,7 +255,7 @@ class Publisher:
         prof = self.app.profile(clip["login"])
         name = prof.get("display_name") or clip["login"]
         return publish.build_post(t["kind"], t.get("caption"), clip["meta"] or {}, clip["login"], name,
-                                  list(self.app.s.hashtags) + list(prof.get("hashtags") or []))
+                                  list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []))
 
     async def _publish(self, t: dict, pub_id: int, clip_id: int):
         try:

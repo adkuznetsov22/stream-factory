@@ -13,7 +13,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import policy
+from . import policy, profiles
 from .auth import ROLES, SESSION_DAYS, hash_password, make_token, parse_token, verify_password
 from .config import EDITABLE, SECRET_FIELDS
 from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
@@ -557,7 +557,8 @@ def create_api(app: "App") -> FastAPI:
         c = get_clip(clip_id)
         prof = app.profile(c["login"])
         meta = await make_meta(app.http, app.s, c["login"], prof.get("display_name") or c["login"],
-                               c.get("stream_title") or "", c["transcript"] or "", (c["reasons"] or {}).get("chat_sample", []))
+                               c.get("stream_title") or "", c["transcript"] or "", (c["reasons"] or {}).get("chat_sample", []),
+                               app.project_ctx(c.get("project_id")))
         store.update(clip_id, meta={**(c["meta"] or {}), "title": meta["title"], "description": meta["description"]},
                      title=meta["title"])
         return await clip(clip_id)
@@ -615,7 +616,7 @@ def create_api(app: "App") -> FastAPI:
         if not c["path"] or not Path(c["path"]).exists():
             raise HTTPException(404, "файл клипа уже удалён")
         meta = c.get("meta") or {}
-        tags = " ".join(app.s.hashtags)
+        tags = " ".join(app.cfg(c.get("project_id")).hashtags)
         caption = f"{meta.get('title') or c.get('title') or ''}\n\n{meta.get('description') or ''}\n\nСтрим: https://twitch.tv/{c['login']}\n{tags}\n"
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
@@ -813,7 +814,8 @@ def create_api(app: "App") -> FastAPI:
     # ---- projects ----
     def project_out(p: dict) -> dict:
         now = time.time()
-        return {**p, "auto_discover": bool(p["auto_discover"]),
+        return {**p, "auto_discover": bool(p["auto_discover"]), "profile": profiles.normalize(p.get("profile")),
+                "overrides": profiles.clean_overrides(p.get("overrides"), LAYOUTS),
                 "streamers": store.row("SELECT COUNT(*) AS n FROM streamers WHERE project_id = ?", p["id"])["n"],
                 "targets": store.row("SELECT COUNT(*) AS n FROM targets WHERE project_id = ?", p["id"])["n"],
                 "clips_24h": store.row("SELECT COUNT(*) AS n FROM clips WHERE project_id = ? AND created_at > ?",
@@ -836,7 +838,16 @@ def create_api(app: "App") -> FastAPI:
                 out[k] = max(lo, min(int(body[k]), hi))
         if "auto_discover" in body:
             out["auto_discover"] = int(bool(body["auto_discover"]))
+        if "profile" in body:
+            out["profile"] = profiles.normalize(body["profile"])
+        if "overrides" in body:
+            out["overrides"] = profiles.clean_overrides(body["overrides"], LAYOUTS)
         return out
+
+    @api.get("/api/project-presets")
+    async def project_presets():
+        return {"presets": {k: {"label": v["label"], "moments": v["moments"], "titles": v["titles"]} for k, v in profiles.PRESETS.items()},
+                "defaults": {k: getattr(app.s, k) for k in (*profiles.OVERRIDES, "hashtags", "layout")}}
 
     @api.get("/api/projects")
     async def projects():
@@ -857,6 +868,7 @@ def create_api(app: "App") -> FastAPI:
         if not store.project(project_id):
             raise HTTPException(404, "проект не найден")
         store.update_project(project_id, **project_fields(body))
+        app._cfg.clear()
         app.discovery_kick.set()
         return project_out(store.project(project_id))
 

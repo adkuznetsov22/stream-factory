@@ -9,12 +9,13 @@ from pathlib import Path
 import httpx
 
 from .config import Settings
+from . import profiles
 from .policy import CATEGORIES, THEMES
 from .render import run_ffmpeg
 
 log = logging.getLogger(__name__)
 
-PROMPT = """Ты — редактор вирусных Shorts/Reels/Клипов по стримам GTA 6 для русскоязычной аудитории.
+PROMPT = """Ты — редактор вирусных Shorts/Reels/Клипов по теме «{topic}» для {audience}.
 Перед тобой кандидат в клип: {n} кадров по порядку (каждые ~{step:.0f} с), речь стримера, чат и контекст.
 Стример: {name}. Название стрима: «{stream_title}».{viewer}
 
@@ -24,11 +25,12 @@ PROMPT = """Ты — редактор вирусных Shorts/Reels/Клипов
 Чат в момент пика (выборка):
 {chat}
 
+Что в этом проекте считается сильным моментом: {moments}.{glossary}{judge_notes}
 Оцени строго и честно. Большинство кандидатов — проходные (виральность 20–50). 80+ только если момент реально
 могли бы переслать друзьям: есть завязка и развязка, понятно без контекста стрима, сильная реакция или неожиданность.
 
 Безопасность: оцени каждую категорию уровнем 0 (нет), 1 (сомнительно), 2 (есть), 3 (явно и грубо), с доказательством.
-Игровое насилие GTA — норма, это не violence_real. Категории: {cats}.
+{safety_note} Категории: {cats}.
 Последнее изображение — тот же кадр с сеткой 10×10: столбцы A–J слева направо, строки 1–10 сверху вниз.
 banners — области с рекламой букмекеров, казино, ставок, промокодов и QR-кодов (оверлей стрима, логотипы, плашки),
 по этой сетке: "C2:E3" = от клетки C2 до клетки E3 включительно. Бери все клетки, которых касается реклама. Если рекламы нет — [].
@@ -81,7 +83,8 @@ def _json(text: str) -> dict:
 
 
 async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1: float, name: str, stream_title: str,
-                lines: list[dict], chat: list[str], viewer_titles: list[str]) -> dict | None:
+                lines: list[dict], chat: list[str], viewer_titles: list[str], ctx: dict | None = None) -> dict | None:
+    ctx = ctx or profiles.context(None)
     if not (s.openai_api_key or s.openrouter_api_key):
         return None
     imgs = await frames(src, t0, t1)
@@ -91,6 +94,9 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
         n=len(imgs), step=(t1 - t0) / max(len(imgs), 1), name=name, stream_title=stream_title or "",
         viewer=f"\nЗрители уже нарезали этот момент на Twitch: {'; '.join(viewer_titles)}" if viewer_titles else "",
         speech=speech[:3000], chat="\n".join(chat[-40:])[:2500] or "(нет)",
+        topic=ctx["topic"], audience=ctx["audience"], moments=ctx["moments"], safety_note=ctx["safety_note"],
+        glossary=f"\nИмена, команды и термины проекта (пиши их точно): {ctx['glossary']}." if ctx["glossary"] else "",
+        judge_notes=f"\nДополнительно от владельца проекта: {ctx['judge_notes']}" if ctx["judge_notes"] else "",
         cats=", ".join(f"{k} ({v})" for k, v in CATEGORIES.items()),
         themes=", ".join(f'"{k}": 0-1' for k in THEMES))
     content = [{"type": "text", "text": prompt}] + [
@@ -193,9 +199,9 @@ def merge_safety(heur: dict, ai: dict | None) -> dict:
             "source": "ai+heuristic" if ai else "heuristic"}
 
 
-async def safe_judge(*args) -> dict | None:
+async def safe_judge(*args, **kwargs) -> dict | None:
     try:
-        return await asyncio.wait_for(judge(*args), 75)
+        return await asyncio.wait_for(judge(*args, **kwargs), 75)
     except Exception as e:
         log.warning("ИИ-судья недоступен: %s", str(e)[:200])
         return None
