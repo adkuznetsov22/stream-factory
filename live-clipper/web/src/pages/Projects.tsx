@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Layers, Plus, Trash2, X } from "lucide-react";
 import { api, num, setProject, getProject, useApi } from "../api";
-import { Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Textarea, Toggle, useAction } from "../ui";
+import { Badge, Button, Card, Field, Input, Modal, PageHeader, Segmented, Select, Textarea, Toggle, useAction } from "../ui";
 
 type Profile = { genre: string; topic: string; moments: string; titles: string; judge_notes: string; safety_notes: string; glossary: string[] };
 type Presets = { presets: Record<string, { label: string; moments: string; titles: string }>; defaults: Record<string, any> };
-type P = { client_name: string | null; report_token: string | null; fixed_cost_month: number | null; goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
+type P = { modes?: { manual: number; auto: number }; client_name: string | null; report_token: string | null; fixed_cost_month: number | null; goal_views_day: number | null; ai_budget_day: number | null; profile: Profile; overrides: Record<string, any>; id: number; name: string; game_name: string; language: string; min_viewers: number; max_streams: number; auto_discover: boolean; streamers: number; targets: number; clips_24h: number; live: number };
 
 function Words({ value, onChange, plain }: { value: string[]; onChange: (v: string[]) => void; plain?: boolean }) {
   const [t, setT] = useState("");
@@ -55,6 +55,9 @@ function ProjectCard({ p, presets, onChange, startOpen }: { p: P; presets?: Pres
     <div className="flex items-center gap-3 border-b border-line px-4 py-3">
       <div className="flex-1"><div className="flex items-center gap-2 font-semibold">{p.name}{getProject() === p.id && <Badge tone="accent">выбран</Badge>}</div>
         <div className="mt-0.5 text-xs text-muted">{p.live} в эфире · {p.streamers} стримеров · {p.targets} площадок · {p.clips_24h} клипов за сутки</div></div>
+      <div className="flex items-center gap-2" title="Применяется ко всем площадкам и аккаунтам проекта. У отдельной площадки режим можно поменять в «Площадках»."><span className="text-xs text-muted">Публикация:</span>
+        <Segmented value={(p.modes?.auto ?? 0) > 0 && (p.modes?.manual ?? 0) === 0 ? "auto" : (p.modes?.auto ?? 0) === 0 ? "manual" : "mixed"} onChange={(m) => m !== "mixed" && (m === "auto" ? confirm("Включить автопубликацию для всех площадок проекта? Сильные клипы будут выходить сами, с учётом лимитов и пауз.") : true) && run("mode", () => api(`/api/projects/${p.id}/publish-mode`, { body: { mode: m } }), m === "auto" ? "Автопубликация включена" : "Публикация только по одобрению").then(onChange)}
+          options={[{ value: "manual", label: "на одобрении" }, { value: "auto", label: "авто" }, ...((p.modes?.auto ?? 0) > 0 && (p.modes?.manual ?? 0) > 0 ? [{ value: "mixed" as const, label: "по-разному" }] : [])] as { value: "manual" | "auto" | "mixed"; label: string }[]} /></div>
       <Button size="sm" onClick={() => { setProject(p.id); location.reload(); }}>Открыть</Button>
     </div>
     <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">

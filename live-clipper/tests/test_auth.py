@@ -1063,3 +1063,25 @@ def test_english_version_on_demand():
 
 
 test_english_version_on_demand()
+
+
+def test_project_publish_mode_switch():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        gta = a.default_project_id
+        cs = c.post("/api/projects", json={"name": "CS"}).json()["id"]
+        t1 = a.store.add_target(kind="vk", name="a", config={}, mode="manual", project_id=cs)
+        t2 = a.store.add_target(kind="vk", name="b", config={}, mode="manual", project_id=cs)
+        t3 = a.store.add_target(kind="vk", name="c", config={}, mode="manual", project_id=gta)
+        r = c.post(f"/api/projects/{cs}/publish-mode", json={"mode": "auto"}).json()
+        assert r == {"changed": 2, "mode": "auto"}, r
+        assert [a.store.target(t)["mode"] for t in (t1, t2, t3)] == ["auto", "auto", "manual"], "other projects stay untouched"
+        proj = next(p for p in c.get("/api/projects").json() if p["id"] == cs)
+        assert proj["modes"] == {"manual": 0, "auto": 2}, proj["modes"]
+        assert c.post(f"/api/projects/{cs}/publish-mode", json={"mode": "nope"}).status_code == 400
+        assert c.post("/api/projects/999/publish-mode", json={"mode": "auto"}).status_code == 404
+        print("ok: project publish mode")
+
+
+test_project_publish_mode_switch()

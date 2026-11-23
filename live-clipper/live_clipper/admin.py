@@ -991,6 +991,7 @@ def create_api(app: "App") -> FastAPI:
                 "overrides": profiles.clean_overrides(p.get("overrides"), LAYOUTS),
                 "streamers": store.row("SELECT COUNT(*) AS n FROM streamers WHERE project_id = ?", p["id"])["n"],
                 "targets": store.row("SELECT COUNT(*) AS n FROM targets WHERE project_id = ?", p["id"])["n"],
+                "modes": {m: store.row("SELECT COUNT(*) AS n FROM targets WHERE project_id = ? AND mode = ?", p["id"], m)["n"] for m in ("manual", "auto")},
                 "clips_24h": store.row("SELECT COUNT(*) AS n FROM clips WHERE project_id = ? AND created_at > ?",
                                        p["id"], now - 86400)["n"],
                 "live": sum(1 for ch in app.channels.values() if ch.project_id == p["id"])}
@@ -1105,6 +1106,22 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
         if not store.project(project_id):
             raise HTTPException(404, "проект не найден")
         return client_report(project_id, days)
+
+    @api.post("/api/projects/{project_id}/publish-mode")
+    async def project_publish_mode(project_id: int, body: dict = Body()):
+        """One switch for the whole project: every account either waits for approval or posts strong clips by itself."""
+        mode = body.get("mode")
+        if mode not in ("manual", "auto"):
+            raise HTTPException(400, "режим: manual | auto")
+        if not store.project(project_id):
+            raise HTTPException(404, "проект не найден")
+        n = 0
+        for t in store.targets(project_id=project_id):
+            if t["mode"] != mode:
+                store.update_target(t["id"], mode=mode)
+                n += 1
+        app.publisher._plan_cache = {}
+        return {"changed": n, "mode": mode}
 
     @api.get("/api/projects/check-category")
     async def check_category(game: str, language: str = "RU"):
