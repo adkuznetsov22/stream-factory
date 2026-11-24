@@ -39,3 +39,31 @@ def clean_window(spans: list[tuple[float, float]], start: float, end: float, min
 
 def black_total(spans: list[tuple[float, float]], start: float = 0.0, end: float = 1e9) -> float:
     return sum(max(0.0, min(e, end) - max(s, start)) for s, e in spans)
+
+
+def parse_leading_silence(stderr: str) -> float:
+    """From ffmpeg silencedetect output: how long the window starts in silence (0 when it does not)."""
+    import re
+    start = re.search(r"silence_start: (-?[\d.]+)", stderr)
+    end = re.search(r"silence_end: ([\d.]+)", stderr)
+    return round(float(end.group(1)), 2) if start and end and float(start.group(1)) < 0.2 else 0.0
+
+
+async def leading_silence(src, start: float, window: float = 6.0) -> float:
+    """Seconds of silence at the start of the clip window: a short that opens with dead air loses viewers in the first second."""
+    import asyncio
+    p = await asyncio.create_subprocess_exec("nice", "-n", "10", "ffmpeg", "-nostdin", "-v", "info", "-ss", f"{max(start, 0):.2f}", "-t", f"{window:.1f}", "-i", str(src), "-vn",
+                                             "-af", "silencedetect=n=-45dB:d=0.5", "-f", "null", "-", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    _, err = await asyncio.wait_for(p.communicate(), 60)
+    return parse_leading_silence(err.decode(errors="ignore"))
+
+
+def snap_to_speech(lines: list[dict], trim: tuple[float, float], src_dur: float, max_extend: float = 3.0) -> tuple[float, float]:
+    """Do not cut a phrase in half: the end waits for a phrase that is already running, the start moves back to the start of one."""
+    t0, t1 = trim
+    for ln in lines:
+        if ln["start"] < t1 < ln["end"] <= t1 + max_extend:
+            t1 = min(ln["end"] + 0.4, src_dur)
+        if ln["start"] < t0 < ln["end"] and t0 - ln["start"] <= 2.0:
+            t0 = max(ln["start"] - 0.2, 0.0)
+    return t0, t1

@@ -2144,3 +2144,23 @@ def test_compilation_niche_and_length_experiment():
 
 
 test_compilation_niche_and_length_experiment()
+
+
+def test_clip_edges_silence_and_phrases():
+    from live_clipper import quality, render as R
+    assert quality.parse_leading_silence("[silencedetect] silence_start: 0\n[silencedetect] silence_end: 1.45 | silence_duration: 1.45") == 1.45
+    assert quality.parse_leading_silence("[silencedetect] silence_start: 3.2\n[silencedetect] silence_end: 4.0") == 0.0, "silence in the middle is not a dead start"
+    assert quality.parse_leading_silence("nothing here") == 0.0
+    lines = [{"start": 8.0, "end": 12.5, "text": "а"}, {"start": 30.0, "end": 33.0, "text": "б"}]
+    # the end waits for a phrase that is already running; the start moves back to the beginning of one
+    assert quality.snap_to_speech(lines, (10.0, 31.0), 60.0) == (7.8, 33.4)
+    assert quality.snap_to_speech(lines, (20.0, 40.0), 60.0) == (20.0, 40.0), "nothing to snap to"
+    assert quality.snap_to_speech(lines, (10.0, 31.0), 32.0) == (7.8, 32.0), "never past the end of the source"
+    assert quality.snap_to_speech([{"start": 28.0, "end": 40.0, "text": "длинная"}], (10.0, 30.0), 60.0) == (10.0, 30.0), "a very long phrase is not waited for"
+    # the audio fades out at the cut (no click)
+    spec = R.RenderSpec(trim_start=10.0, trim_end=40.0, overlay="", credit="c")
+    assert "afade=t=out:st=29.70:d=0.3" in R._audio_graph(spec, sfx=False) and "afade=t=out:st=29.70:d=0.3" in R._audio_graph(spec, sfx=True)
+    print("ok: clip edges")
+
+
+test_clip_edges_silence_and_phrases()

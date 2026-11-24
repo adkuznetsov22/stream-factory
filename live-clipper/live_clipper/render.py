@@ -392,15 +392,16 @@ async def ensure_sfx(s: Settings) -> Path:
 def _audio_graph(spec: RenderSpec, sfx: bool = True) -> str:
     """Stream audio (profanity muted) + impact on the first frame + whoosh over the cut, then loudness to -14 LUFS."""
     mutes = ",".join(f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0" for a, b in spec.mute)
+    fade = f"afade=t=out:st={max(spec.trim_end - spec.trim_start - 0.3, 0):.2f}:d=0.3"   # no click at the cut
     if not sfx:
-        return f"[0:a]{mutes + ',' if mutes else ''}loudnorm=I=-14:TP=-1.5:LRA=18,aresample=48000[aout]"
+        return f"[0:a]{mutes + ',' if mutes else ''}loudnorm=I=-14:TP=-1.5:LRA=18,{fade},aresample=48000[aout]"
     parts = [f"[0:a]{mutes + ',' if mutes else ''}anull[a0]", "[1:a]volume=0.8[s1]"]
     mix = ["[a0]", "[s1]"]
     if spec.cut_at:
         delay = max(int((spec.cut_at - 0.45) * 1000), 0)
         parts.append(f"[2:a]adelay={delay}|{delay},volume=0.55[s2]")
         mix.append("[s2]")
-    parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=18,aresample=48000[aout]")
+    parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=18,{fade},aresample=48000[aout]")
     return ";".join(parts)
 
 
@@ -414,7 +415,7 @@ async def render_clip(s: Settings, clip_dir: Path, spec: RenderSpec, out: str = 
     head = ["-ss", f"{spec.trim_start:.2f}", "-t", f"{spec.trim_end - spec.trim_start:.2f}", "-i", source]
     tail = [*_encoder_args(s), "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-movflags", "+faststart", f"{out}.tmp.mp4"]
     plain_af = ",".join([f"volume=enable='between(t,{a - spec.trim_start:.2f},{b - spec.trim_start:.2f})':volume=0"
-                         for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=18"])
+                         for a, b in spec.mute] + ["loudnorm=I=-14:TP=-1.5:LRA=18", f"afade=t=out:st={max(spec.trim_end - spec.trim_start - 0.3, 0):.2f}:d=0.3"])
     done = False
     if s.sfx:
         try:

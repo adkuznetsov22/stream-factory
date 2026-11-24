@@ -32,7 +32,7 @@ from . import profiles
 from . import analytics
 from .accounts import AccountAgent
 from .critic import critique
-from .quality import black_spans, black_total, clean_window
+from .quality import leading_silence, snap_to_speech, black_spans, black_total, clean_window
 from .titles import make_meta
 from .stats_sync import StatsSync
 from . import topclips
@@ -664,6 +664,14 @@ class App:
             banners = self.real_banners(m.login, verdict.get("banners") or [])
             if banners:
                 edit["blur"] = banners
+        try:
+            lead = await leading_silence(src, trim[0])
+        except Exception:
+            lead = 0.0
+        if lead >= 0.6 and trim[1] - (trim[0] + lead - 0.3) >= 14:
+            tr("trim", "Тишина в начале убрана", "adjust", seconds=round(lead, 1))
+            trim = (trim[0] + lead - 0.3, trim[1])
+            edit.update(trim_start=round(trim[0], 2), trim_end=round(trim[1], 2))
         edit["mute"] = profanity_mutes(lines)
         if sub_cost:
             meta["cost_sub"] = sub_cost
@@ -691,7 +699,7 @@ class App:
             w0, w1 = trim[0], trim[1]
             if edit.get("teaser"):
                 w0, w1 = min(w0, edit["teaser"][0]), max(w1, edit["teaser"][1])
-            lines, sub_cost = await speech(max(w0, 0.0), w1)
+            lines, sub_cost = await speech(max(w0, 0.0), min(w1 + 3.0, src_dur))
             transcript = " ".join(ln["text"] for ln in lines)
             t["transcribed"] = time.time()
             tr("speech", "Речь распознана для субтитров", None, words=len(transcript.split()), model=self.s.whisper_model, excerpt=transcript[:260], correction_cost=sub_cost or 0)
@@ -701,6 +709,12 @@ class App:
                 meta["cost_sub"] = sub_cost
             safety = merge_safety(heuristic_safety(transcript, m.chat, titles), verdict) if verdict else heuristic_safety(transcript, m.chat, titles)
             self.store.update(clip_id, edit=edit, subs=lines, safety=safety, transcript=transcript)
+        t0n, t1n = snap_to_speech(lines, trim, src_dur)
+        if (round(t0n, 2), round(t1n, 2)) != (round(trim[0], 2), round(trim[1], 2)):
+            tr("trim", "Границы подогнаны под фразы: не режем слово пополам", "adjust", was=[round(trim[0], 1), round(trim[1], 1)], now=[round(t0n, 1), round(t1n, 1)])
+            trim = (t0n, t1n)
+            edit.update(trim_start=round(t0n, 2), trim_end=round(t1n, 2))
+            self.store.update(clip_id, edit=edit)
         t_render = time.time()
         async with self.render_sem:
             video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
