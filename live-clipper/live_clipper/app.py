@@ -89,7 +89,7 @@ class Channel:
         self.chat = ChatMonitor(stream.login, keep_seconds=app.s.buffer_seconds)
         self.detector = Detector(stream.login, self.chat, _ProjectView(app, lambda: self.project_id),
                                  sensitivity=lambda: app.profile(stream.login).get("sensitivity") or 1.0)
-        self.recorder = Recorder(stream.login, app.s, on_segment=app.on_segment)
+        self.recorder = Recorder(stream.login, app.s, on_segment=app.on_segment, quality=app.s.quality if stream.viewers >= app.s.hq_min_viewers else app.s.quality_low)
         self.tasks = [asyncio.create_task(self.recorder.run()), asyncio.create_task(self.chat.run())]
 
     @property
@@ -116,6 +116,7 @@ class App:
         self._seq = 0
         self.render_sem = asyncio.Semaphore(max(1, s.render_parallel))
         self.review_sem = asyncio.Semaphore(2)
+        self.seg_sem = asyncio.Semaphore(4)
         self.rendering: set[int] = set()
         s.data_dir.mkdir(parents=True, exist_ok=True)
         self.secret = load_secret(s.data_dir, s.secret_key)
@@ -255,7 +256,15 @@ class App:
         if not ch:
             return
         try:
-            ch.detector.add_audio(seg.wall_start, await loudness_per_second(seg.path))
+            try:
+                await asyncio.wait_for(self.seg_sem.acquire(), 1.0)
+            except asyncio.TimeoutError:
+                return   # the box is busy: a missing second of loudness is cheaper than a growing backlog
+            try:
+                levels = await loudness_per_second(seg.path)
+            finally:
+                self.seg_sem.release()
+            ch.detector.add_audio(seg.wall_start, levels)
             if time.time() - ch.last_preview > 10:
                 ch.last_preview = time.time()
                 await grab_frame(seg.path, self.previews / f"{login}.jpg")

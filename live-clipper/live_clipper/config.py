@@ -30,6 +30,8 @@ class Settings(BaseSettings):
 
     # Ingest
     quality: str = "720p60,720p,best"
+    quality_low: str = "720p60,720p,480p,best"   # streams below hq_min_viewers: lighter to record and to cut
+    hq_min_viewers: int = 1500
     buffer_seconds: int = 900
     segment_seconds: int = 2
 

@@ -8,7 +8,7 @@ SAMPLE_RATE = 8000
 async def loudness_per_second(path) -> list[float]:
     """RMS level in dBFS for each second of the file's audio."""
     proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
+        "nice", "-n", "10", "ffmpeg", "-v", "error", "-threads", "1", "-i", str(path), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     pcm, _ = await proc.communicate()

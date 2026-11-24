@@ -23,8 +23,9 @@ class Segment:
 class Recorder:
     """streamlink | ffmpeg -f segment into a rolling on-disk buffer with wall-clock timestamps."""
 
-    def __init__(self, login: str, s: Settings, on_segment: Callable[[str, Segment], Awaitable[None]] | None = None):
+    def __init__(self, login: str, s: Settings, on_segment: Callable[[str, Segment], Awaitable[None]] | None = None, quality: str | None = None):
         self.login = login
+        self.quality = quality or s.quality
         self.s = s
         self.dir = s.buffer_dir / login
         self.segments: deque[Segment] = deque()
@@ -64,7 +65,7 @@ class Recorder:
         read_fd, write_fd = os.pipe()
         streamlink = await asyncio.create_subprocess_exec(
             "streamlink", "--twitch-disable-ads", "--twitch-low-latency", "--hls-live-edge", "2",
-            "--stream-segment-threads", "2", "-O", f"https://twitch.tv/{self.login}", self.s.quality,
+            "--stream-segment-threads", "2", "-O", f"https://twitch.tv/{self.login}", self.quality,
             stdout=write_fd, stderr=asyncio.subprocess.DEVNULL,
         )
         ffmpeg = await asyncio.create_subprocess_exec(
