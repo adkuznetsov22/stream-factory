@@ -37,7 +37,7 @@ from .titles import make_meta
 from .stats_sync import StatsSync
 from . import topclips
 from .subs import correct_lines
-from .video import safe_describe
+from .video import safe_describe, scan as video_scan
 from .translate import translate
 from .twitch import LiveStream, live_users
 
@@ -117,6 +117,9 @@ class App:
         self.render_sem = asyncio.Semaphore(max(1, s.render_parallel))
         self.review_sem = asyncio.Semaphore(2)
         self.seg_sem = asyncio.Semaphore(4)
+        self.scan_sem = asyncio.Semaphore(2)
+        self.scan_last: dict[str, float] = {}
+        self.scan_usd = (0.0, "")
         self.rendering: set[int] = set()
         s.data_dir.mkdir(parents=True, exist_ok=True)
         self.secret = load_secret(s.data_dir, s.secret_key)
@@ -765,6 +768,66 @@ class App:
         t = {"detected": detected_at, "buffered": time.time()}
         await self._process_cut(clip_id, m, ch, pid, cfg, ctx, clip_dir, t, clip_dir / "src.ts", m.start, dur, 0)
 
+    async def _scan_light(self, ch, start: float, end: float, work: Path) -> Path | None:
+        """The last seconds of a stream as a light 360p file for the video model."""
+        from .render import run_ffmpeg
+        segments = [x for x in ch.recorder.range(start - 2, end + 1) if x.path.exists()]
+        if not segments:
+            return None
+        src, wall, dur = await cut_source(segments, work)
+        await run_ffmpeg(["-ss", f"{max(start - wall, 0):.2f}", "-t", f"{end - start:.2f}", "-i", src.name, "-vf", "scale=-2:360,fps=12", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "35",
+                          "-c:a", "aac", "-b:a", "40k", "-ac", "1", "-movflags", "+faststart", "look.mp4"], work)
+        return work / "look.mp4"
+
+    async def scan_channel(self, login: str):
+        ch = self.channels.get(login)
+        if not ch or not ch.recorder.segments or ch.recorder.latest_wall - ch.recorder.segments[0].wall_start < 50:
+            return
+        window = float(max(self.s.scan_interval_s, 30))
+        end = ch.recorder.latest_wall - 1
+        start = end - window - 10
+        pid = ch.project_id
+        if self.over_ai_budget(pid):
+            return
+        work = self.s.data_dir / "scan" / login
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            video = await self._scan_light(ch, start, end, work)
+            r = await video_scan(self.http, self.s, video, self.project_ctx(pid), ch.stream.display_name, ch.stream.title) if video else None
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        if not r:
+            return
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        self.scan_usd = (((self.scan_usd[0] if self.scan_usd[1] == day else 0.0) + float(r["cost"] or 0)), day)
+        if r["highlight"] < self.s.scan_min_score:
+            return
+        if self.store.row("SELECT 1 AS x FROM clips WHERE login = ? AND moment_end > ? AND moment_start < ? AND created_at > ?", login, start - 15, end + 15, time.time() - 600):
+            return   # the detector or an earlier look already took this moment
+        m = Moment(login, start + r["at"], start + r["at"], round(r["highlight"] / 5, 1), start, end, [], {"scan": r["highlight"], "what": r["what"], "cost": r["cost"]})
+        log.info("[%s] видео-сканирование нашло момент (%.0f): %s", login, r["highlight"], r["what"][:80])
+        self.submit(m, source="scan")
+
+    async def scan_loop(self):
+        """Pilot: for the chosen streams a video model looks at the latest seconds every N seconds, whatever the chat does."""
+        while True:
+            await asyncio.sleep(5)
+            try:
+                for login in [x.lower() for x in self.s.scan_logins]:
+                    if time.time() - self.scan_last.get(login, 0) >= self.s.scan_interval_s and login in self.channels and not self.scan_sem.locked():
+                        self.scan_last[login] = time.time()
+                        asyncio.create_task(self._scan_guarded(login))
+            except Exception:
+                log.exception("сканирование: сбой")
+
+    async def _scan_guarded(self, login: str):
+        async with self.scan_sem:
+            try:
+                await self.scan_channel(login)
+            except Exception:
+                log.warning("[%s] сканирование не удалось", login, exc_info=True)
+
     async def topclips_loop(self):
         """Every half hour: the best viewer clips of each project's category that we have not seen yet become candidates."""
         await asyncio.sleep(120)
@@ -968,7 +1031,7 @@ class App:
         log.info("админка: http://%s:%d", self.s.admin_host, self.s.admin_port)
         workers = [self.render_worker() for _ in range(self.s.render_concurrency)]
         await asyncio.gather(server.serve(), self.discovery_loop(), self.detect_loop(), self.publisher.loop(),
-                             self.publisher.views_loop(), self.stats.loop(), self.topclips_loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
+                             self.publisher.views_loop(), self.stats.loop(), self.topclips_loop(), self.scan_loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
 
     async def test(self, login: str, record_seconds: int, clip_seconds: int):
         """Record one channel for N seconds, then cut the last clip_seconds into a finished clip."""

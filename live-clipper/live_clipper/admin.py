@@ -854,6 +854,12 @@ def create_api(app: "App") -> FastAPI:
     async def stats_sync_run():
         return await app.stats.run_once(force=True)
 
+    @api.get("/api/scan")
+    async def scan_status():
+        return {"logins": app.s.scan_logins, "live": [l for l in (x.lower() for x in app.s.scan_logins) if l in app.channels], "interval_s": app.s.scan_interval_s,
+                "min_score": app.s.scan_min_score, "usd_today": round(app.scan_usd[0], 2) if app.scan_usd[1] == time.strftime("%Y-%m-%d", time.gmtime()) else 0.0,
+                "found_today": store.row("SELECT COUNT(*) AS n FROM clips WHERE source = 'scan' AND created_at > ?", time.time() - 86400)["n"]}
+
     @api.get("/api/digest")
     async def digest(hours: float = 24):
         return {"text": app.monitor.digest(max(1.0, min(hours, 168.0)))}

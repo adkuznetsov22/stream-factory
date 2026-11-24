@@ -98,3 +98,31 @@ def as_text(v: dict | None) -> str:
             + "\n".join(lines) + f"\nСостояние: {v['state'] or 'не видно'}. Комментатор: {v['caster'] or '?'}. Доля настоящей игры в кадре: {share}.\n"
             "Опирайся на этот журнал: если в нём есть игровые события, оценивай их, а не только речь; если он показывает разговор без игры, оценивай как разговор. "
             "Эйс, клатч и решающий раунд принимай, только если это видно в подтверждении.\n")
+
+
+SCAN_PROMPT = """Ты следишь за трансляцией по теме «{topic}» (стример: {name}, название: «{stream_title}»). Перед тобой последние секунды эфира: картинка и звук.
+Что в этом проекте считается сильным моментом: {moments}.
+Оцени, есть ли во фрагменте момент, из которого стоит сделать короткое видео прямо сейчас. Верни строго JSON:
+{{"highlight": число от 0 до 100 (0 пустой эфир, разговор или пауза; 50 слабая заготовка; 70 и выше явный момент), "what": "что именно происходит, одной фразой", "at": секунда_кульминации_от_начала_фрагмента}}
+Не придумывай: только то, что реально видно и слышно. Эйс, клатч и решающий раунд называй, только если это видно на панели игроков и счёте."""
+
+
+async def scan(client: httpx.AsyncClient, s: Settings, video: Path, ctx: dict, name: str, stream_title: str) -> dict | None:
+    """One look at the latest seconds of a stream: is there a moment right now? {"highlight", "what", "at", "cost"} or None."""
+    if not s.openrouter_api_key or not video.exists():
+        return None
+    prompt = SCAN_PROMPT.format(topic=ctx["topic"], name=name, stream_title=stream_title or "", moments=ctx["moments"])
+    data = base64.b64encode(video.read_bytes()).decode()
+    try:
+        r = await client.post("https://openrouter.ai/api/v1/chat/completions", timeout=90, headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
+                              json={"model": s.video_model, "temperature": 0.1, "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "video_url", "video_url": {"url": f"data:video/mp4;base64,{data}"}}]}]})
+        r.raise_for_status()
+        body = r.json()
+        m = re.search(r"\{.*\}", body["choices"][0]["message"]["content"], re.S)
+        out = json.loads(m.group(0)) if m else {}
+        return {"highlight": max(0.0, min(float(out.get("highlight", 0)), 100.0)), "what": str(out.get("what") or "")[:200],
+                "at": max(0.0, float(out.get("at") or 0)), "cost": (body.get("usage") or {}).get("cost")}
+    except Exception:
+        log.warning("сканирование не удалось", exc_info=True)
+        return None

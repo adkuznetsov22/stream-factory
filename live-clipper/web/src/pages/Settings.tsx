@@ -72,6 +72,12 @@ export default function SettingsPage() {
           <div><Toggle checked={f.sfx} onChange={set("sfx")} label="Звуковое оформление: удар в начале и «свист» на склейке" /></div>
           <Field label="Хэштеги для всех площадок"><Tags value={f.hashtags} onChange={set("hashtags")} /></Field>
         </div></Card>
+      <Card><CardHeader title="Видео-сканирование стримов" hint="Видеомодель смотрит эти стримы постоянно, независимо от чата, и находит моменты, которые детектор пропускает. Каждый просмотр около $0,005. Начните с 3–4 лучших стримов." />
+        <div className="grid gap-4 p-4 sm:grid-cols-3">
+          <Field label="Ники стримов через запятую"><Input value={(f.scan_logins ?? []).join(", ")} placeholder="strogo, bysl4m" onChange={(e) => set("scan_logins")(e.target.value.split(/[,\s]+/).map((x: string) => x.trim().toLowerCase()).filter(Boolean))} /></Field>
+          <Field label="Как часто смотреть, с"><Input type="number" value={f.scan_interval_s ?? 45} onChange={(e) => set("scan_interval_s")(+e.target.value)} /></Field>
+          <Field label="С какой оценки брать момент (0–100)"><Input type="number" value={f.scan_min_score ?? 55} onChange={(e) => set("scan_min_score")(+e.target.value)} /></Field>
+        </div></Card>
       <StatsProvider f={f} set={set} />
       <Card><CardHeader title="Заголовки" hint="Без ключа заголовок собирается из речи стримера по шаблону. С ключом его пишет нейросеть по речи и чату." />
         <div className="grid gap-4 p-4 sm:grid-cols-2">

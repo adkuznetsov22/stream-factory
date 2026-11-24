@@ -1998,3 +1998,48 @@ def test_viewer_clips_become_candidates_and_virality_tier():
 
 
 test_viewer_clips_become_candidates_and_virality_tier()
+
+
+def test_video_scan_finds_a_moment_without_chat():
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from live_clipper.ingest import Segment
+    from live_clipper.twitch import LiveStream
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        now = time.time()
+        segs = [Segment(Path(tmp) / f"s{i}.ts", now - 80 + i * 2, now - 78 + i * 2) for i in range(40)]
+        a.channels["pro"] = SimpleNamespace(stream=LiveStream("pro", "Pro", "1", 9000, "Counter-Strike", "матч", None), project_id=a.default_project_id, project_ids=[a.default_project_id],
+                                            recorder=SimpleNamespace(segments=segs, latest_wall=segs[-1].wall_end, range=lambda t0, t1: segs), detector=SimpleNamespace(history=[], last_score=1.0))
+        answers = [{"highlight": 80.0, "what": "эйс на Mirage", "at": 20.0, "cost": 0.005}]
+
+        async def light(ch, start, end, work):
+            f = work / "look.mp4"
+            f.write_bytes(b"v")
+            return f
+
+        async def fake_scan(client, s, video, ctx, name, title): return answers[0]
+        a._scan_light = light
+        import live_clipper.app as app_mod
+        orig, app_mod.video_scan = app_mod.video_scan, fake_scan
+        try:
+            a.s.scan_logins = ["Pro"]
+            asyncio.run(a.scan_channel("pro"))
+            rows = a.store.rows("SELECT source, score, reasons FROM clips WHERE source = 'scan'")
+            assert len(rows) == 1 and rows[0]["score"] == 16.0 and rows[0]["reasons"]["what"] == "эйс на Mirage", rows
+            asyncio.run(a.scan_channel("pro"))
+            assert len(a.store.rows("SELECT id FROM clips WHERE source = 'scan'")) == 1, "the same moment is not taken twice"
+            answers[0] = {"highlight": 30.0, "what": "разговор", "at": 5.0, "cost": 0.005}
+            a.store.execute("UPDATE clips SET created_at = created_at - 3600")
+            asyncio.run(a.scan_channel("pro"))
+            assert len(a.store.rows("SELECT id FROM clips WHERE source = 'scan'")) == 1, "a weak look creates nothing"
+            st = c.get("/api/scan").json()
+            assert st["logins"] == ["Pro"] and st["live"] == ["pro"] and st["found_today"] == 1 and st["usd_today"] in (0.01, 0.02), st
+        finally:
+            app_mod.video_scan = orig
+        print("ok: video scan")
+
+
+test_video_scan_finds_a_moment_without_chat()
