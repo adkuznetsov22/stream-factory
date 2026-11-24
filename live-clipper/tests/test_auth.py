@@ -1566,6 +1566,7 @@ def test_process_writes_decision_trace():
         async def go(clip_id, m):
             await a.process(clip_id, m, now)
             await asyncio.sleep(1.5)   # fire-and-forget previews and the critic finish before the loop closes
+        a.s.video_judge = False
         a.transcriber.lines = fake_lines
         a.ensure_facecam = lambda *x: asyncio.sleep(0)
         a._review_preview = fake_review
@@ -1609,3 +1610,103 @@ def test_process_writes_decision_trace():
 
 
 test_process_writes_decision_trace()
+
+
+def test_video_log_reaches_the_judge():
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from live_clipper import video, judge as judge_mod, profiles
+    from live_clipper.config import Settings
+    from live_clipper.detector import Moment
+    from live_clipper.ingest import Segment
+    from live_clipper.twitch import LiveStream
+    # 1) the model's answer is cleaned: unknown certainty becomes a guess, junk events are dropped, size is capped
+    class Resp:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps({"events": [{"t": "3", "what": "убийство", "evidence": "лента убийств", "sure": "видно"}, {"t": "x"}, {"what": "эйс", "sure": "точно"}] + [{"t": i, "what": "e"} for i in range(30)],
+                                                                     "state": "5:3 Ancient", "caster": "кричит", "gameplay_share": 7})}}], "usage": {"cost": 0.004}}
+
+    class Client:
+        sent = None
+        async def post(self, url, **kw):
+            Client.sent = kw["json"]
+            return Resp()
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "r.mp4"
+        f.write_bytes(b"vid")
+        s = Settings(openrouter_api_key="k")
+        ctx = profiles.context(None)
+        out = asyncio.run(video.describe(Client(), s, f, ctx, "Nick", "стрим", "речь"))
+        assert len(out["events"]) == 12 and out["events"][0] == {"t": 3.0, "what": "убийство", "evidence": "лента убийств", "sure": "видно"}, out["events"][:2]
+        assert out["events"][1]["sure"] == "догадка" and out["gameplay_share"] == 1.0 and out["cost"] == 0.004 and out["model"] == s.video_model
+        content = Client.sent["messages"][0]["content"]
+        assert content[1]["type"] == "video_url" and content[1]["video_url"]["url"].startswith("data:video/mp4;base64,"), "the clip itself goes to the model"
+        assert asyncio.run(video.describe(Client(), Settings(openrouter_api_key=""), f, ctx, "N", "s", "")) is None
+        # 2) the log lands in the judge's prompt, with the warning about unverified claims
+        text = video.as_text(out)
+        assert "Журнал событий по ВИДЕО" in text and "лента убийств" in text and "5:3 Ancient" in text and "догадка" in text
+        prompt = judge_mod.build_prompt(6, 40.0, "Nick", "стрим", [], "речь", [], ctx, text)
+        assert "Журнал событий по ВИДЕО" in prompt and video.as_text(None) == ""
+        # 3) the whole pipeline: the light copy is cut, described, traced and the log is handed to the judge
+        a, _ = make(tmp)
+        now = time.time()
+        seg = Segment(Path(tmp) / "s0.ts", now - 40, now - 2)
+        seg.path.write_bytes(b"x")
+        a.channels["x"] = SimpleNamespace(stream=LiveStream("x", "X", "1", 5000, "Counter-Strike", "матч", None), project_id=a.default_project_id,
+                                          project_ids=[a.default_project_id], detector=SimpleNamespace(history=[], last_score=1.0),
+                                          recorder=SimpleNamespace(latest_wall=now, range=lambda t0, t1: [seg], segments=[seg]))
+        a.s.openrouter_api_key = "k"
+        saved = {k: getattr(app_mod, k) for k in ("cut_source", "black_spans", "render_clip", "safe_judge", "make_meta", "correct_lines", "safe_describe")}
+        seen = {}
+
+        async def fake_cut(segments, clip_dir):
+            clip_dir.mkdir(parents=True, exist_ok=True)
+            (clip_dir / "src.ts").write_bytes(b"src")
+            return clip_dir / "src.ts", now - 40, 38.0
+
+        async def no_black(src): return []
+        async def fake_lines(src, t0, t1, prompt="", allowed=None): return [{"start": t0 + 1, "end": t0 + 2, "text": "ну это вообще да невероятно просто", "words": []}]
+        async def fake_correct(client, s, lines, *args): return lines, 0.0
+        async def fake_meta(*args, **kw): return {"overlay": "Хук", "title": "З", "description": "О"}
+
+        async def fake_judge(*args, **kw):
+            seen["video"] = kw.get("video")
+            return {"virality": 20, "hook": 3, "title": "Т", "model": "m", "cost": 0.02, "safety": {}}
+
+        async def fake_describe(client, s, light, *args):
+            seen["light"] = light
+            return {**out}
+
+        async def fake_light(clip_id, src, trim, clip_dir):
+            p = clip_dir / "review.mp4"
+            p.write_bytes(b"light")
+            return p
+
+        async def go(clip_id, m):
+            await a.process(clip_id, m, now)
+            await asyncio.sleep(1)
+        a.transcriber.lines = fake_lines
+        a.ensure_facecam = lambda *x: asyncio.sleep(0)
+        a._light_copy = fake_light
+        app_mod.cut_source, app_mod.black_spans, app_mod.safe_judge = fake_cut, no_black, fake_judge
+        app_mod.make_meta, app_mod.correct_lines, app_mod.safe_describe = fake_meta, fake_correct, fake_describe
+        try:
+            m = Moment("x", now - 10, now - 7, 9.0, now - 30, now - 5, [], {})
+            cid = a.store.add("x", m.start, m.end, 9.0)
+            a.store.update(cid, project_id=a.default_project_id)
+            asyncio.run(go(cid, m))
+            c = a.store.clip(cid)
+            assert [e["stage"] for e in c["trace"]][:5] == ["cut", "speech", "video", "judge", "decision"], [e["stage"] for e in c["trace"]]
+            assert seen["video"]["events"][0]["what"] == "убийство" and seen["light"].name == "review.mp4"
+            assert c["meta"]["cost_video"] == 0.004, c["meta"]
+            vt = next(e for e in c["trace"] if e["stage"] == "video")["detail"]
+            assert vt["state"] == "5:3 Ancient" and len(vt["events"]) == 12
+        finally:
+            for k, v in saved.items():
+                setattr(app_mod, k, v)
+    print("ok: video log reaches the judge")
+
+
+test_video_log_reaches_the_judge()

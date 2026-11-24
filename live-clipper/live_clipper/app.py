@@ -34,6 +34,7 @@ from .critic import critique
 from .quality import black_spans, black_total, clean_window
 from .titles import make_meta
 from .subs import correct_lines
+from .video import safe_describe
 from .translate import translate
 from .twitch import LiveStream, live_users
 
@@ -567,8 +568,18 @@ class App:
         if no_judge:
             log.warning("[%s] дневной лимит ИИ проекта исчерпан: клип #%d без оценки судьи", m.login, clip_id)
         judge_t0 = trim[0]
+        vid = None
+        if self.s.video_judge and not no_judge and self.s.openrouter_api_key:
+            light = await self._light_copy(clip_id, src, trim, clip_dir)
+            if light:
+                vid = await safe_describe(self.http, self.s, light, ctx, st.display_name, st.title, transcript)
+            if vid:
+                tr("video", "Видео-разбор: журнал событий", None, model=vid["model"], cost=vid["cost"], events=vid["events"], state=vid["state"], caster=vid["caster"],
+                   gameplay_share=vid["gameplay_share"])
+            else:
+                tr("video", "Видео-разбор не получился, судья смотрит кадры и речь", "skip")
         judge_task = None if no_judge else asyncio.create_task(
-            safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx))
+            safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx, video=vid))
         meta = await meta_task
         edit["overlay"] = meta["overlay"]
         verdict = await judge_task if judge_task else None
@@ -597,6 +608,8 @@ class App:
         edit["mute"] = profanity_mutes(lines)
         if sub_cost:
             meta["cost_sub"] = sub_cost
+        if vid and vid.get("cost"):
+            meta["cost_video"] = vid["cost"]
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
         skip = None if row["manual"] else self.skip_reason(verdict, cfg)
@@ -663,18 +676,26 @@ class App:
         log.info("клип #%d %s готов через %.0f с после момента", clip_id, m.login, timings["ready"])
         asyncio.create_task(self._source_preview(clip_dir))
 
+    async def _light_copy(self, clip_id: int, src: Path, trim: tuple, clip_dir: Path) -> Path | None:
+        """A light 360p copy of the candidate window: what the video model looks at, and what a human can watch later if the moment is rejected."""
+        out = clip_dir / "review.mp4"
+        if not out.exists():
+            try:
+                from .render import run_ffmpeg
+                async with self.review_sem:
+                    await run_ffmpeg(["-ss", f"{max(trim[0], 0):.2f}", "-t", f"{max(trim[1] - trim[0], 1):.2f}", "-i", src.name, "-vf", "scale=-2:360,fps=24", "-c:v", "libx264",
+                                      "-preset", "veryfast", "-crf", "34", "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-movflags", "+faststart", "review.mp4"], clip_dir)
+            except Exception:
+                log.warning("лёгкая копия момента #%d не сделана", clip_id, exc_info=True)
+                return None
+        if self.s.review_previews:
+            self.store.update(clip_id, review_path=str(out))
+        return out
+
     async def _review_preview(self, clip_id: int, src: Path, trim: tuple, clip_dir: Path):
-        """A light 360p copy of the candidate window, so that a rejected moment can still be watched and the scoring checked."""
-        if not self.s.review_previews:
-            return
-        try:
-            from .render import run_ffmpeg
-            async with self.review_sem:
-                await run_ffmpeg(["-ss", f"{max(trim[0], 0):.2f}", "-t", f"{max(trim[1] - trim[0], 1):.2f}", "-i", src.name, "-vf", "scale=-2:360,fps=24", "-c:v", "libx264",
-                                  "-preset", "veryfast", "-crf", "34", "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-movflags", "+faststart", "review.mp4"], clip_dir)
-            self.store.update(clip_id, review_path=str(clip_dir / "review.mp4"))
-        except Exception:
-            log.warning("превью отсеянного момента #%d не сделано", clip_id, exc_info=True)
+        """Keep the light copy of a rejected moment so that the scoring can be checked by eye."""
+        if self.s.review_previews:
+            await self._light_copy(clip_id, src, trim, clip_dir)
 
     async def _review_only(self, clip_id: int, m: Moment):
         """A moment the detector rejected never gets cut; cut it now (the buffer still holds it) just for the review preview."""
