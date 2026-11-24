@@ -348,7 +348,7 @@ def create_api(app: "App") -> FastAPI:
         for a in st.get("accounts", []):
             if str(a.get("id")) in known:
                 continue
-            tid = store.add_target(kind="tiktok_bridge", name=f"TikTok {a.get('name') or a['id']}", mode="manual", daily_limit=2,
+            tid = store.add_target(kind="tiktok_bridge", name=f"TikTok {a.get('name') or a['id']}", mode="manual", daily_limit=4,
                                    min_score=12, min_interval_min=120, config={"account_id": str(a["id"])},
                                    project_id=body.get("project_id") or None)
             store.update_target(tid, check_ok=1)

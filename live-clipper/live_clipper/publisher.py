@@ -26,6 +26,7 @@ class Publisher:
         self.app = app
         self.store = app.store
         self.busy: set[int] = set()
+        self._claimed: dict[int, tuple[float, int]] = {}
 
     def seed_targets(self):
         if self.store.targets():
@@ -174,7 +175,7 @@ class Publisher:
                 self.app.monitor.alert(f"bridge:{bid}", f"Мост DeadSouls{who} не на связи, в очереди публикаций: {n}. Запущен ли мост и открыт ли DeadSouls на этом компьютере?")
 
     def bridge_next(self, owned: set | None = None) -> dict | None:
-        """Next post for the local DeadSouls bridge: one account, one clip that has never been posted anywhere."""
+        """Next post for the local DeadSouls bridge: one account, one clip. A clip may go to up to max_targets_per_clip accounts, clip_stagger_min apart."""
         if self.app.s.publish_paused:
             return None
         for t in self.store.targets(enabled_only=True):
@@ -184,9 +185,13 @@ class Publisher:
                 continue
             if self.store.row("SELECT 1 AS x FROM publications WHERE target_id = ? AND status = 'publishing'", t["id"]):
                 continue
-            pub = self.store.row("SELECT p.id, p.clip_id FROM publications p WHERE p.target_id = ? AND p.status = 'queued' "
-                                 "AND NOT EXISTS (SELECT 1 FROM publications q WHERE q.clip_id = p.clip_id AND q.id != p.id "
-                                 "AND q.status IN ('publishing', 'done')) ORDER BY p.id LIMIT 1", t["id"])
+            queued = self.store.rows("SELECT p.id, p.clip_id FROM publications p WHERE p.target_id = ? AND p.status = 'queued' "
+                                     "AND (SELECT COUNT(*) FROM publications q WHERE q.clip_id = p.clip_id AND q.id != p.id "
+                                     "AND q.status IN ('publishing', 'done')) < ? ORDER BY p.id LIMIT 20",
+                                     t["id"], max(self.app.s.max_targets_per_clip, 1))
+            wait = self.app.s.clip_stagger_min * 60
+            pub = next((r for r in queued if (self._claimed.get(r["clip_id"]) or (0, r["id"]))[1] == r["id"]
+                        or time.time() - self._claimed[r["clip_id"]][0] >= wait), None)
             if not pub and t["mode"] == "auto" and self.plan(t)["state"] == "ready":
                 for c in self.candidates(t, limit=20):
                     if not self.store.row("SELECT 1 AS x FROM publications WHERE clip_id = ?", c["id"]):
@@ -200,6 +205,7 @@ class Publisher:
                 continue
             attempts = (self.store.row("SELECT attempts FROM publications WHERE id = ?", pub["id"])["attempts"] or 0) + 1
             self.store.update_publication(pub["id"], status="publishing", attempts=attempts, error=None)
+            self._claimed[pub["clip_id"]] = (time.time(), pub["id"])
             variant, clip = self.pick_variant(pub["id"], clip, t.get("lang") or "ru")
             self.store.update_publication(pub["id"], variant=variant)
             post = self.post_for(t, clip)

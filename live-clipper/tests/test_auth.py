@@ -431,8 +431,20 @@ def test_bridge_flow():
         assert c.get(f"/api/bridge/video/{cid}", headers=H).content == b"video"
         assert c.post(f"/api/bridge/{job['pub_id']}/result", headers=H, json={"ok": True, "url": "u"}).status_code == 200
         assert c.post(f"/api/bridge/{job['pub_id']}/result", headers=H, json={"ok": True}).status_code == 409
-        assert c.get("/api/bridge/next", headers=H).json()["job"] is None, "a clip posted once must not go to a second account"
-        print("ok: bridge flow, one clip once")
+        assert c.get("/api/bridge/next", headers=H).json()["job"] is None, "the same clip waits clip_stagger_min before the next account"
+        a.s.clip_stagger_min = 0
+        second = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert second and second["account_id"] == "A2" and second["clip_id"] == cid, "a clip may go to several accounts"
+        t3 = a.store.add_target(kind="tiktok_bridge", name="acc3", config={"account_id": "A3"})
+        a.store.update_target(t3, enabled=1, check_ok=1)
+        a.store.add_publication(cid, t3)
+        a.s.max_targets_per_clip = 2
+        assert c.get("/api/bridge/next", headers=H).json()["job"] is None, "but never more than max_targets_per_clip accounts"
+        a.s.max_targets_per_clip = 3
+        third = c.get("/api/bridge/next", headers=H).json()["job"]
+        assert third and third["account_id"] == "A3", third
+        assert not a.store.add_publication(cid, t1), "the same account never gets the same clip twice"
+        print("ok: bridge flow, one clip several accounts")
 
 
 test_bridge_flow()
@@ -456,7 +468,7 @@ def test_bridge_accounts_cancel_schedule_retry():
         assert c.post("/api/bridge-import", json={}).json() == {"created": 2}
         assert c.post("/api/bridge-import", json={}).json() == {"created": 0}
         targets = [t for t in a.store.targets() if t["kind"] == "tiktok_bridge"]
-        assert len(targets) == 2 and all(t["daily_limit"] == 2 and not t["enabled"] for t in targets)
+        assert len(targets) == 2 and all(t["daily_limit"] == 4 and not t["enabled"] for t in targets)
         t1 = targets[0]["id"]
         a.store.update_target(t1, enabled=1)
         d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
