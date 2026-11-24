@@ -109,24 +109,23 @@ function Timeline({ c }: { c: Clip }) {
 
 
 function Feedback({ c, onSaved }: { c: Clip; onSaved: () => void }) {
-  const { busy, run } = useAction(); const [note, setNote] = useState(c.human_note ?? "");
+  const { busy, run } = useAction(); const [note, setNote] = useState(c.human_note ?? ""); const [open, setOpen] = useState(!!c.human_note);
   const rejected = c.status === "expired" || c.status === "rejected";
   const set = (value: string | null) => run("label", () => api(`/api/clips/${c.id}/label`, { body: { value } })).then(() => onSaved());
-  return <div className="mt-3 rounded-xl border border-line bg-bg p-3">
-    <div className="text-sm font-semibold">Ваша оценка и комментарий</div>
-    <div className="mb-2 text-[11px] text-muted">{rejected ? "Этот момент система отсеяла. Если зря, нажмите «Зря отсеяли»." : "Это хороший клип или слабый?"} Оценки и комментарии настраивают отбор (Статистика → «Аудит оценки»).</div>
-    <div className="mb-2 grid grid-cols-2 gap-2">
+  return <div className="mt-2 border-t border-line pt-2">
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+      <span title="Оценки и комментарии настраивают отбор: Статистика → «Аудит оценки»">{rejected ? "Система отсеяла. Зря?" : "Оценка клипа:"}</span>
       <Button size="sm" variant={c.human === "good" ? "primary" : "ghost"} loading={busy === "label"} onClick={() => set(c.human === "good" ? null : "good")}>{rejected ? "Зря отсеяли" : "Хороший"}</Button>
       <Button size="sm" variant={c.human === "bad" ? "primary" : "ghost"} loading={busy === "label"} onClick={() => set(c.human === "bad" ? null : "bad")}>{rejected ? "Отсеяли верно" : "Слабый"}</Button>
+      <button className="hover:text-fg" onClick={() => setOpen(!open)}>{c.human_note ? "Комментарий ✓" : "Комментарий…"}</button>
     </div>
-    <Textarea rows={3} value={note} placeholder="Что не так или что хорошо: начало скучное, нет игрового момента, плашка путает, заголовок кликбейтный…" onChange={(e) => setNote(e.target.value)} />
-    <div className="mt-2 flex items-center gap-2"><Button size="sm" variant="primary" disabled={note.trim() === (c.human_note ?? "")} loading={busy === "note"}
-      onClick={() => run("note", () => api(`/api/clips/${c.id}/label`, { body: { note } }), "Комментарий сохранён").then(() => onSaved())}>Сохранить комментарий</Button>
-      {c.human_note && note.trim() === c.human_note && <span className="text-[11px] text-ok">сохранён</span>}</div>
+    {open && <div className="mt-2 flex items-start gap-2"><Textarea rows={2} value={note} placeholder="Что не так или что хорошо: начало скучное, нет игрового момента, плашка путает…" onChange={(e) => setNote(e.target.value)} />
+      <Button size="sm" variant="primary" disabled={note.trim() === (c.human_note ?? "")} loading={busy === "note"}
+        onClick={() => run("note", () => api(`/api/clips/${c.id}/label`, { body: { note } }), "Комментарий сохранён").then(() => onSaved())}>Сохранить</Button></div>}
   </div>;
 }
 
-function Detail({ id, targets, onChanged, onNext }: { id: number; targets: any[]; onChanged: () => void; onNext: () => void }) {
+function Detail({ id, targets, onChanged, onNext, focus }: { id: number; targets: any[]; onChanged: () => void; onNext: () => void; focus?: boolean }) {
   const { data: c, setData, reload } = useApi<Clip>(`/api/clips/${id}`);
   const { busy, run } = useAction(); const [hd, setHd] = useState(false); const [scheduleAt, setScheduleAt] = useState("");
   const [tab, setTab] = useState<"post" | "edit" | "why" | "trace">("post");
@@ -175,7 +174,7 @@ function Detail({ id, targets, onChanged, onNext }: { id: number; targets: any[]
     {c.duplicate_of && <div className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-sm text-warn">Этот же момент снят с другого стрима (клип #{c.duplicate_of}), авто-публикация его пропустит.
       <button className="ml-2 underline" onClick={() => run("restore", () => api<Clip>(`/api/clips/${c.id}/restore`, { body: {} })).then((x) => x && setData(x))}>это не дубль</button></div>}
     {c.status === "error" && <div className="border-b border-err/30 bg-err/10 px-4 py-2 text-sm text-err">{c.error}</div>}
-    <div className="grid gap-5 p-4 lg:grid-cols-[300px_1fr]">
+    <div className={cx("grid gap-5 p-4", focus ? "lg:grid-cols-[420px_1fr]" : "lg:grid-cols-[300px_1fr]")}>
       <div>
         {!c.has_file && c.has_review && !rendering ? <><video key={`rv${c.id}`} src={`/media/${c.id}/review.mp4`} controls playsInline preload="metadata" className="aspect-video w-full rounded-lg bg-black" />
           <div className="mt-1 text-[11px] text-muted">Лёгкая копия отсеянного момента (360p, без монтажа, как в записи). {c.error}</div></>
@@ -185,7 +184,6 @@ function Detail({ id, targets, onChanged, onNext }: { id: number; targets: any[]
             : c.status === "expired" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-fg">Отсеян автоматически</b>{c.error}<span className="mt-2 block text-xs">Видео для него не собиралось. Пороги отсева меняются в «Настройках → Очередь и рассылка».</span></span>
             : c.status === "error" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-err">Не удалось собрать</b>{c.error}</span>
             : "файл удалён по сроку хранения"}</div>}
-        <Feedback key={c.id} c={c} onSaved={reload} />
       </div>
       <div className="min-w-0">
         <Segmented value={tab} onChange={setTab} options={[{ value: "post", label: "Публикация" }, { value: "edit", label: "Монтаж" }, { value: "why", label: "Почему нарезан" }, { value: "trace", label: "Хронология решений" }]} />
@@ -225,6 +223,7 @@ function Detail({ id, targets, onChanged, onNext }: { id: number; targets: any[]
             <button className="text-xs text-muted hover:text-fg" onClick={() => setShowSchedule(!showSchedule)}>{scheduleAt ? "Отложено" : "Отложить…"}</button>
             <a className="text-xs text-muted hover:text-fg" href={`/api/clips/${c.id}/package`} download title="Видео и готовый текст одним файлом для ручной публикации">Скачать пакет</a>
           </div>
+          <Feedback key={c.id} c={c} onSaved={reload} />
           {showSchedule && <div className="mt-2 flex items-center gap-2 text-xs text-muted">Опубликовать в:
             <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="h-9 rounded-lg border border-line bg-bg px-2 text-xs" />
             {scheduleAt && <button className="hover:text-fg" onClick={() => setScheduleAt("")}>сбросить</button>} <span>пусто = как можно скорее</span></div>}
@@ -273,6 +272,7 @@ export default function Clips() {
   const [view, setView] = useState<string>("review"); const [login, setLogin] = useState(""); const [sort, setSort] = useState("new"); const [minScore, setMinScore] = useState(0);
   const [search, setSearch] = useState(""); const [qd, setQd] = useState(""); const [clean, setClean] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set()); const [pubOpen, setPubOpen] = useState(false); const [pickT, setPickT] = useState<number[]>([]); const [bCarousel, setBCarousel] = useState(true);
+  const [focus, setFocus_] = useState(localStorage.getItem("clips_focus") === "1"); const setFocus = (v: boolean) => { localStorage.setItem("clips_focus", v ? "1" : "0"); setFocus_(v); };
   useEffect(() => { const t = setTimeout(() => setQd(search), 350); return () => clearTimeout(t); }, [search]);
   useEffect(() => { setSel(new Set()); }, [view, login, qd, clean, sort, minScore]);
   const q = `/api/clips?view=${view}&login=${login}&sort=${sort}&min_score=${minScore}&limit=80&q=${encodeURIComponent(qd)}&clean=${clean ? 1 : 0}`;
@@ -296,6 +296,8 @@ export default function Clips() {
         {v && list.data?.counts[v] ? <span className="ml-1.5 text-muted">{list.data.counts[v]}</span> : null}</button>)}</div>
       <div className="relative"><Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted" />
         <Input className="h-8 w-48 pl-7 text-xs" placeholder="поиск по заголовку, речи" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <button onClick={() => setFocus(!focus)} title="Только карточка клипа, без списка: листайте клавишами J и K"
+        className={cx("h-8 rounded-lg border px-3 text-xs font-medium", focus ? "border-accent/60 bg-accent/10 text-accent" : "border-line text-muted hover:text-fg")}>быстрый режим</button>
       <button onClick={() => setClean(!clean)} title="Оценены ИИ-судьёй, без явных рисков (18+, реклама, мат, политика и т.п.)"
         className={cx("h-8 rounded-lg border px-3 text-xs font-medium", clean ? "border-ok/40 bg-ok/10 text-ok" : "border-line text-muted hover:text-fg")}>только чистые</button>
       <span className="flex-1" />
@@ -312,8 +314,8 @@ export default function Clips() {
       <Select className="h-8 w-36 text-xs" value={minScore} onChange={(e) => setMinScore(+e.target.value)}>{[0, 6, 8, 10, 15].map((v) => <option key={v} value={v}>{v ? `балл от ${v}` : "любой балл"}</option>)}</Select>
       <Select className="h-8 w-44 text-xs" value={sort} onChange={(e) => setSort(e.target.value)}><option value="new">сначала новые</option><option value="score">сначала сильные</option><option value="virality">по оценке судьи</option></Select>
     </div>
-    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[360px_1fr]">
-      <Card className="min-h-0 overflow-y-auto">
+    <div className={cx("grid min-h-0 flex-1 gap-4", focus ? "lg:grid-cols-1" : "lg:grid-cols-[360px_1fr]")}>
+      <Card className={cx("min-h-0 overflow-y-auto", focus && "hidden")}>
         {items.length > 0 && <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
           <button className="text-muted hover:text-fg" onClick={() => setSel(sel.size === items.length ? new Set() : new Set(items.map((c) => c.id)))}><span className="whitespace-nowrap">{sel.size === items.length ? "снять выбор" : "выбрать все"}</span></button>
           {sel.size > 0 && <><span className="whitespace-nowrap text-muted">выбрано {sel.size}</span><span className="flex-1" />
@@ -327,7 +329,7 @@ export default function Clips() {
             onToggle={() => setSel((p) => { const n = new Set(p); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />)}
         {items.length > 0 && <div className="p-3 text-center text-[11px] text-muted">J / K — следующий / предыдущий · P — опубликовать · R — отклонить</div>}
       </Card>
-      <div className="min-h-0 overflow-y-auto">{current ? <Detail key={current} id={current} targets={targets.data?.targets ?? []} onChanged={list.reload} onNext={() => { const i = items.findIndex((x) => x.id === current); const nx = items[i + 1] ?? items[i - 1]; nav(nx ? `/clips/${nx.id}` : "/clips"); }} />
+      <div className="min-h-0 overflow-y-auto">{focus && items.length > 0 && <div className="mb-2 text-xs text-muted">Клип {idx + 1} из {items.length} · J дальше, K назад</div>}{current ? <Detail key={current} id={current} targets={targets.data?.targets ?? []} onChanged={list.reload} focus={focus} onNext={() => { const i = items.findIndex((x) => x.id === current); const nx = items[i + 1] ?? items[i - 1]; nav(nx ? `/clips/${nx.id}` : "/clips"); }} />
         : <Card><CardHeader title="Выберите клип" /><div className="p-4 text-sm text-muted"><Copy className="inline size-4" /> Клип откроется здесь.</div></Card>}</div>
     </div>
     <Modal open={pubOpen} onClose={() => setPubOpen(false)} title={`Опубликовать выбранные (${sel.size})`}>
