@@ -1775,3 +1775,74 @@ def test_digest_drain_and_layout_fixes():
 
 
 test_digest_drain_and_layout_fixes()
+
+
+def test_stats_sync_matches_posts_and_counts_views():
+    import asyncio
+    import time
+    from live_clipper import stats_sync
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        now = time.time()
+        t = a.store.add_target(kind="tiktok_bridge", name="TikTok nick", config={"account_id": "A1"})
+        a.store.update_target(t, enabled=1, check_ok=1)
+        assert a.stats.handle(a.store.target(t)) == "nick", "the handle defaults to the account name"
+        pubs = []
+        for title, desc, ago in (("Стример угнал самолёт и разбился", "Он взлетел и сразу упал", 3000), ("Второй клип про такси", "Заказал такси и пнул водителя", 1500)):
+            cid = a.store.add("x", 0, 1, 5.0)
+            a.store.update(cid, status="published", meta={"title": title, "description": desc})
+            pid = a.store.add_publication(cid, t)
+            a.store.update_publication(pid, status="done", done_at=now - ago)
+            a.store._update("publications", pid, {"created_at": now - ago - 120})
+            pubs.append(pid)
+        videos = [{"id": "111", "url": "https://www.tiktok.com/@nick/video/111", "desc": "Стример угнал самолёт и разбился #gta6", "created": now - 3000 + 60, "views": 1500, "likes": 90, "comments": 7, "shares": 3},
+                  {"id": "222", "url": "https://www.tiktok.com/@nick/video/222", "desc": "совсем другое", "created": now - 90000, "views": 5, "likes": 0, "comments": 0, "shares": 0}]
+
+        class Fake:
+            calls = 0
+            def __init__(self, client, key): pass
+            async def videos(self, handle):
+                Fake.calls += 1
+                assert handle == "nick"
+                return videos
+            async def check(self, handle): return {"handle": handle, "followers": 10, "videos": 2}
+        stats_sync.PROVIDERS["scrapecreators"] = Fake
+        # not connected: nothing runs, the status says so
+        assert asyncio.run(a.stats.run_once())["message"] == "провайдер статистики не подключён"
+        assert c.get("/api/stats-sync").json()["connected"] is False
+        a.s.stats_provider, a.s.stats_api_key = "scrapecreators", "k"
+        r = asyncio.run(a.stats.run_once())
+        assert r["ok"] and r["requests"] == 1 and r["matched"] == 1 and Fake.calls == 1, r
+        p1, p2 = (a.store.row("SELECT * FROM publications WHERE id = ?", i) for i in pubs)
+        assert p1["post_id"] == "111" and p1["url"] == "https://www.tiktok.com/@nick/video/111" and p1["views"] == 1500
+        assert p2["post_id"] is None, "a second post with no video in its time window is left alone, not guessed"
+        snap = a.store.row("SELECT views, likes, comments, shares FROM pub_stats WHERE pub_id = ?", pubs[0])
+        assert dict(snap) == {"views": 1500, "likes": 90, "comments": 7, "shares": 3}, dict(snap)
+        assert any(e["stage"] == "stats" for e in a.store.clip(a.store.row("SELECT clip_id FROM publications WHERE id = ?", pubs[0])["clip_id"])["trace"])
+        # later: the known post is updated by its id, no new match
+        videos[0] = {**videos[0], "views": 4200, "likes": 300}
+        r = asyncio.run(a.stats.run_once())
+        assert r["matched"] == 0 and r["updated"] == 1 and a.store.row("SELECT views FROM publications WHERE id = ?", pubs[0])["views"] == 4200
+        # a caption that does not match two posts at once is not assigned to the wrong one
+        assert stats_sync.match({"created_at": now, "done_at": now, "text": "ничего общего"}, [{"id": "a", "desc": "x", "created": now}, {"id": "b", "desc": "y", "created": now}], set()) == (None, "")
+        # the daily cap is a hard stop; a rejected key is reported once, not hammered
+        a.s.stats_daily_cap = 1
+        r = asyncio.run(a.stats.run_once())
+        assert r["ok"] is False and "лимит" in r["message"], r
+
+        class Denied(Fake):
+            async def videos(self, handle): raise PermissionError("ключ провайдера не принят")
+        stats_sync.PROVIDERS["scrapecreators"] = Denied
+        a.s.stats_daily_cap = 400
+        a.stats.day = ("", 0)
+        r = asyncio.run(a.stats.run_once())
+        assert r["ok"] is False and "ключ" in r["message"]
+        st = c.get("/api/stats-sync").json()
+        assert st["connected"] and st["accounts"] == 1 and st["matched"] == 1 and st["estimate_requests_day"] == 8 and st["handles"][str(t)] == "nick", st
+        chk = c.post("/api/stats-sync/check", json={"handle": "nick"}).json()
+        assert chk == {"ok": True, "handle": "nick", "followers": 10, "videos": 2}, chk
+        print("ok: stats sync")
+
+
+test_stats_sync_matches_posts_and_counts_views()

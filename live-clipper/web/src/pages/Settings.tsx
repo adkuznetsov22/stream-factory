@@ -14,6 +14,31 @@ function Tags({ value, onChange }: { value: string[]; onChange: (v: string[]) =>
 }
 export { Tags };
 
+
+function StatsProvider({ f, set }: { f: any; set: (k: string) => (v: any) => void }) {
+  const { data, reload } = useApi<any>("/api/stats-sync");
+  const { busy, run } = useAction(); const [handle, setHandle] = useState(""); const [res, setRes] = useState<any>(null);
+  const last = data?.last;
+  return <Card><CardHeader title="Статистика TikTok: внешний поставщик" hint="У аккаунтов фермы нет официального доступа к статистике, поэтому просмотры берутся с публичной страницы аккаунта у стороннего сервиса. Это неофициальный источник: данные могут запаздывать и не содержать часть постов." />
+    <div className="grid gap-4 p-4 sm:grid-cols-2">
+      <Field label="Поставщик"><Select value={f.stats_provider ?? ""} onChange={(e) => set("stats_provider")(e.target.value)}><option value="">не подключён</option><option value="scrapecreators">ScrapeCreators (оплата за запросы, кредиты не сгорают)</option></Select></Field>
+      <Field label="Ключ поставщика"><Input value={f.stats_api_key ?? ""} placeholder="ключ из кабинета поставщика" onChange={(e) => set("stats_api_key")(e.target.value || null)} /></Field>
+      <Field label="Как часто обновлять, мин" hint="Чаще 15 минут нельзя. Каждое обновление это по одному запросу на аккаунт."><Input type="number" value={f.stats_interval_min ?? 180} onChange={(e) => set("stats_interval_min")(+e.target.value)} /></Field>
+      <Field label="Лимит запросов в сутки" hint="Жёсткая защита от неожиданного счёта."><Input type="number" value={f.stats_daily_cap ?? 400} onChange={(e) => set("stats_daily_cap")(+e.target.value)} /></Field>
+    </div>
+    <div className="space-y-2 border-t border-line px-4 py-3 text-sm">
+      {data?.connected ? <div className="text-muted">Аккаунтов под наблюдением: <b className="text-fg">{data.accounts}</b>, постов найдено в TikTok: <b className="text-fg">{data.matched}</b>. Ориентировочно {data.estimate_requests_day} запросов в сутки, около ${data.estimate_usd_month} в месяц; сегодня потрачено запросов: {data.requests_today} из {data.daily_cap}.</div>
+        : <div className="text-muted">Выберите поставщика и вставьте ключ, затем сохраните настройки (кнопка вверху).</div>}
+      {last?.at ? <div className={last.ok ? "text-ok" : "text-err"}>Последний запуск: {new Date(last.at * 1000).toLocaleTimeString("ru-RU")}, {last.message}; найдено новых постов {last.matched}, обновлено {last.updated}.</div> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input className="w-56" placeholder="ник аккаунта для проверки" value={handle} onChange={(e) => setHandle(e.target.value)} />
+        <Button size="sm" loading={busy === "chk"} disabled={!data?.connected || !handle.trim()} onClick={() => run("chk", () => api("/api/stats-sync/check", { body: { handle: handle.trim() } })).then((r) => setRes(r))}>Проверить ник</Button>
+        <Button size="sm" loading={busy === "run"} disabled={!data?.connected} onClick={() => run("run", () => api("/api/stats-sync/run", { body: {} }), "Синхронизация выполнена").then(() => reload())}>Обновить сейчас</Button>
+        {res && <span className={res.ok ? "text-ok" : "text-err"}>{res.ok ? `найден @${res.handle}: подписчиков ${res.followers}, видео ${res.videos}` : res.message}</span>}
+      </div>
+    </div></Card>;
+}
+
 export default function SettingsPage() {
   const { data, setData } = useApi<any>("/api/settings");
   const [f, setF] = useState<any>(null); const { busy, run } = useAction();
@@ -47,6 +72,7 @@ export default function SettingsPage() {
           <div><Toggle checked={f.sfx} onChange={set("sfx")} label="Звуковое оформление: удар в начале и «свист» на склейке" /></div>
           <Field label="Хэштеги для всех площадок"><Tags value={f.hashtags} onChange={set("hashtags")} /></Field>
         </div></Card>
+      <StatsProvider f={f} set={set} />
       <Card><CardHeader title="Заголовки" hint="Без ключа заголовок собирается из речи стримера по шаблону. С ключом его пишет нейросеть по речи и чату." />
         <div className="grid gap-4 p-4 sm:grid-cols-2">
           <Field label="Ключ OpenRouter"><Input value={f.openrouter_api_key ?? ""} placeholder="sk-or-…" onChange={(e) => set("openrouter_api_key")(e.target.value || null)} /></Field>

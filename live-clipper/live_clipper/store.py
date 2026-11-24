@@ -60,7 +60,7 @@ COLUMNS = {
                 "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT", "lang": "TEXT DEFAULT 'ru'"},
     "streamers": {"project_id": "INTEGER"},
     "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL", "client_name": "TEXT", "report_token": "TEXT"},
-    "publications": {"remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
+    "publications": {"post_id": "TEXT", "remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_status_created ON clips (status, created_at)",
@@ -83,7 +83,7 @@ def _decode(row: dict) -> dict:
 
 # AI spend of a clip: judge plus title generation, in USD as reported by the provider
 COST_SQL = "(COALESCE(CAST(json_extract(judge, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_en') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_sub') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_critic') AS REAL), 0) + COALESCE(CAST(json_extract(meta, '$.cost_video') AS REAL), 0))"
-SECRET_SETTINGS = {"openai_api_key", "openrouter_api_key"}
+SECRET_SETTINGS = {"openai_api_key", "openrouter_api_key", "stats_api_key"}
 
 
 class Store:

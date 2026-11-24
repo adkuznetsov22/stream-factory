@@ -96,6 +96,13 @@ class Settings(BaseSettings):
 
     # Owner alerts via the Telegram bot of the first Telegram target
     alerts_chat_id: str | None = None
+
+    # Views of TikTok posts from an external data provider (the farm accounts have no official API)
+    stats_provider: str = ""          # "" (off) | "scrapecreators"
+    stats_api_key: str | None = None
+    stats_interval_min: float = 180
+    stats_days: int = 7               # posts younger than this are followed
+    stats_daily_cap: int = 400        # provider requests per day, a hard stop against a runaway bill
     digest_hour: int = 9   # Moscow hour of the daily summary in Telegram (needs the alerts chat)
     timezone: str = "Europe/Moscow"
     dedup_window: float = 25.0
@@ -132,8 +139,8 @@ EDITABLE = [
     "max_streams", "trigger_score", "cooldown", "warmup_seconds", "reaction_delay", "clip_before", "clip_after",
     "layout", "subtitles", "mask_subtitles", "hashtags", "openrouter_api_key", "openrouter_model", "judge_model", "openai_api_key", "openai_judge_model", "model_trigger", "train_hours", "publish_paused",
     "max_publish_age_min", "retention_hours", "retention_published_hours", "retention_source_hours", "alerts_chat_id",
-    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model", "digest_hour",
+    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model", "digest_hour", "stats_provider", "stats_api_key", "stats_interval_min", "stats_days", "stats_daily_cap",
 ]
-SECRET_FIELDS = {"openai_api_key", "openrouter_api_key", "bot_token", "access_token", "client_secret", "refresh_token"}
+SECRET_FIELDS = {"openai_api_key", "openrouter_api_key", "stats_api_key", "bot_token", "access_token", "client_secret", "refresh_token"}
 
 settings = Settings()

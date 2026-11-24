@@ -33,6 +33,7 @@ from .accounts import AccountAgent
 from .critic import critique
 from .quality import black_spans, black_total, clean_window
 from .titles import make_meta
+from .stats_sync import StatsSync
 from .subs import correct_lines
 from .video import safe_describe
 from .translate import translate
@@ -127,6 +128,7 @@ class App:
         self.account_agent = AccountAgent(self)
         self.monitor = Monitor(self)
         self.brain = Brain(self)
+        self.stats = StatsSync(self)
         self.publisher.seed_targets()
         self._migrate_legacy()
         self._recover_interrupted()
@@ -866,7 +868,7 @@ class App:
         log.info("админка: http://%s:%d", self.s.admin_host, self.s.admin_port)
         workers = [self.render_worker() for _ in range(self.s.render_concurrency)]
         await asyncio.gather(server.serve(), self.discovery_loop(), self.detect_loop(), self.publisher.loop(),
-                             self.publisher.views_loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
+                             self.publisher.views_loop(), self.stats.loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
 
     async def test(self, login: str, record_seconds: int, clip_seconds: int):
         """Record one channel for N seconds, then cut the last clip_seconds into a finished clip."""

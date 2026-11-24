@@ -825,6 +825,28 @@ def create_api(app: "App") -> FastAPI:
             store.execute(f"UPDATE clips SET status = ? WHERE id IN ({q})", "rejected" if action == "reject" else "expired", *ids)
         return {"count": len(ids), "dry_run": bool(body.get("dry_run")), "of": len(rows)}
 
+    @api.get("/api/stats-sync")
+    async def stats_sync_status():
+        """The external statistics provider: connected or not, what it follows, what it costs, when it last ran."""
+        tg = [t for t in store.targets(enabled_only=True) if t["kind"] == "tiktok_bridge"]
+        per_day = max(24 * 60 / max(app.s.stats_interval_min, 15), 1) * len(tg)
+        return {"provider": app.s.stats_provider or "", "connected": bool(app.s.stats_provider and app.s.stats_api_key), "accounts": len(tg),
+                "handles": {t["id"]: app.stats.handle(t) for t in tg}, "interval_min": app.s.stats_interval_min, "days": app.s.stats_days,
+                "requests_today": app.stats.used_today(), "daily_cap": app.s.stats_daily_cap, "estimate_requests_day": round(per_day),
+                "estimate_usd_month": round(per_day * 30 * 0.00188, 1), "last": app.stats.last,
+                "matched": store.row("SELECT COUNT(*) AS n FROM publications WHERE post_id IS NOT NULL")["n"]}
+
+    @api.post("/api/stats-sync/check")
+    async def stats_sync_check(handle: str = Body(embed=True)):
+        try:
+            return {"ok": True, **await app.stats.check(handle)}
+        except Exception as e:
+            return {"ok": False, "message": str(e)[:300]}
+
+    @api.post("/api/stats-sync/run")
+    async def stats_sync_run():
+        return await app.stats.run_once()
+
     @api.get("/api/digest")
     async def digest(hours: float = 24):
         return {"text": app.monitor.digest(max(1.0, min(hours, 168.0)))}
