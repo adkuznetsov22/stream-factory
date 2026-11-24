@@ -683,8 +683,9 @@ class App:
     def expire_review(self) -> int:
         """Clips nobody decided on within review_ttl_min go to 'expired' so the queue stays reviewable."""
         cur = self.store.execute(
-            "UPDATE clips SET status = 'expired' WHERE status = 'ready' AND created_at < ? AND NOT EXISTS "
-            "(SELECT 1 FROM publications p WHERE p.clip_id = clips.id)", time.time() - self.s.review_ttl_min * 60)
+            "UPDATE clips SET status = 'expired', error = ? WHERE status = 'ready' AND created_at < ? AND NOT EXISTS "
+            "(SELECT 1 FROM publications p WHERE p.clip_id = clips.id)",
+            f"клип был хорошим, но его не рассмотрели за {self.s.review_ttl_min:.0f} мин: срок ожидания решения истёк", time.time() - self.s.review_ttl_min * 60)
         return cur.rowcount
 
     def cleanup(self):

@@ -173,6 +173,7 @@ def test_review_expiry_and_stale_queue():
         assert a.expire_review() == 1
         st = {c: a.store.clip(c)["status"] for c in (old, fresh, pub)}
         assert st == {old: "expired", fresh: "ready", pub: "ready"}, st
+        assert "не рассмотрели" in a.store.clip(old)["error"], "a clip that timed out in review says so instead of looking silently dropped"
 
         stale = a.store.add("x", 0, 1, 5.0)
         m = Moment("x", 0, 1, 5.0, 0, 1, [], {})
