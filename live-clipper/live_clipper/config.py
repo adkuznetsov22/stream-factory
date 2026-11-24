@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     whisper_device: str = "auto"
     whisper_compute_type: str = "int8"
     whisper_cpu_threads: int = 2
+    whisper_parallel: int = 2
     whisper_beam: int = 5
     subs_correction: bool = True
     critic: bool = True

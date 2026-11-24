@@ -80,6 +80,7 @@ class Transcriber:
     def __init__(self, s: Settings):
         self.s = s
         self._model = None
+        self._sem: asyncio.Semaphore | None = None
         self._lock = threading.Lock()
 
     def _load(self):
@@ -107,7 +108,10 @@ class Transcriber:
         wav = src.parent / "audio.wav"
         await run_ffmpeg(["-ss", f"{t0:.2f}", "-t", f"{t1 - t0:.2f}", "-i", src.name, "-vn", "-ac", "1", "-ar", "16000",
                           wav.name], src.parent)
-        words = await asyncio.to_thread(self.words, wav, prompt)
+        if self._sem is None:
+            self._sem = asyncio.Semaphore(max(1, self.s.whisper_parallel))
+        async with self._sem:   # each run already uses several cores: more at once only makes everything slower
+            words = await asyncio.to_thread(self.words, wav, prompt)
         wav.unlink(missing_ok=True)
         return group_lines([(a + t0, b + t0, w) for a, b, w in drop_foreign(words, allowed or set())])
 
