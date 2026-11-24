@@ -42,6 +42,7 @@ banners — области с рекламой букмекеров, казин�
  "themes": {{{themes}}},
  "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 20–45 секунд: сильный пик режь до 25–35, начинай за 1–2 секунды до сути, лишний разгон убирай; короче 15 нельзя
  "hook_at": секунда от начала фрагмента, где самое яркое действие или фраза (из неё сделают заставку первых секунд), число,
+ "question": "короткий спорный вопрос зрителям по этому моменту до 40 символов, на который хочется ответить в комментариях (например «Эйс или удача?»), с вопросительным знаком; пустая строка, если честного вопроса нет",
  "hook_type": "question" (открытый вопрос) | "stakes" (высокие ставки, решающий момент) | "surprise" (неожиданность) | "reaction" (эмоция) | "fail" (фейл) | "joke" (шутка, мем) | "other",
  "overlay": "текст-хук на видео до 40 символов, без кавычек: грамотная законченная фраза по-русски (не обрывок речи), без мата и сексуальных слов",{context_field}
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
@@ -140,6 +141,8 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
         out["hook_at"] = max(0.0, min(float(out["hook_at"]), t1 - t0)) if out.get("hook_at") is not None else None
     except (TypeError, ValueError):
         out["hook_at"] = None
+    q = re.sub(r"\s+", " ", str(out.get("question") or "")).strip()[:50]
+    out["question"] = q if q.endswith("?") and len(q) >= 6 else ""
     out["hook_type"] = out.get("hook_type") if out.get("hook_type") in ("question", "stakes", "surprise", "reaction", "fail", "joke") else "other"
     out["banners"] = _boxes(out.get("banners"))
     out["context"] = re.sub(r"[^\w\s.,:·+%№/-]", "", str(out.get("context") or "")).strip()[:40]

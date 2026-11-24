@@ -2263,3 +2263,25 @@ def test_credit_experiment():
 
 
 test_credit_experiment()
+
+
+def test_question_experiment():
+    import asyncio
+    from live_clipper import render as R, judge as J
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        pid = a.default_project_id
+        base = {"id": 1, "login": "nick", "project_id": pid, "subs": [], "edit": {"trim_start": 0.0, "trim_end": 30.0, "question": "Эйс или удача?"}}
+        assert a.spec(base).question == "Эйс или удача?"
+        vf, _ = R._video_filter(Settings(), R.RenderSpec(trim_start=0, trim_end=30, overlay="", credit="", question="Эйс или удача?"), Path(tmp))
+        assert "question.txt" in vf and "gte(t,25.00)" in vf, "the question appears in the last five seconds"
+        vf, _ = R._video_filter(Settings(), R.RenderSpec(trim_start=0, trim_end=30, overlay="", credit=""), Path(tmp))
+        assert "question.txt" not in vf
+        # the question goes into the caption of that arm too
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A"}, project_id=pid)
+        post = a.publisher.post_for(a.store.target(t), {**base, "meta": {"title": "Т", "description": "Описание"}})
+        assert "Эйс или удача?" in post["description"] if "description" in post else "Эйс или удача?" in str(post), post
+        print("ok: question experiment")
+
+
+test_question_experiment()

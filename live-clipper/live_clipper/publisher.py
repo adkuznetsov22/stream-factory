@@ -372,7 +372,11 @@ class Publisher:
     def post_for(self, t: dict, clip: dict) -> dict:
         prof = self.app.profile(clip["login"])
         name = prof.get("display_name") or clip["login"]
-        return publish.build_post(t["kind"], t.get("caption"), clip["meta"] or {}, clip["login"], name, self.tags_for(clip, t),
+        meta = dict(clip["meta"] or {})
+        q = (clip.get("edit") or {}).get("question")
+        if q and q not in (meta.get("description") or ""):
+            meta["description"] = f"{(meta.get('description') or '').rstrip()}\n\n{q}".strip()
+        return publish.build_post(t["kind"], t.get("caption"), meta, clip["login"], name, self.tags_for(clip, t),
                                   self.app.project_ctx(clip.get("project_id"))["topic"])
 
     async def _publish(self, t: dict, pub_id: int, clip_id: int):

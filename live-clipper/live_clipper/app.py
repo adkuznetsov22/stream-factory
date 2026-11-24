@@ -533,7 +533,7 @@ class App:
         layout = e.get("layout") or prof.get("layout") or cfg.layout
         return RenderSpec(
             trim_start=e["trim_start"], trim_end=e["trim_end"], overlay=e.get("overlay", ""), context=e.get("context", ""),
-            credit="" if e.get("no_credit") else f"twitch.tv/{clip['login']}", layout=layout,
+            credit="" if e.get("no_credit") else f"twitch.tv/{clip['login']}", layout=layout, question=e.get("question", ""),
             facecam=e.get("facecam") or prof.get("facecam"),
             subtitles=e.get("subtitles", self.s.subtitles), lines=clip["subs"] or [],
             blur=e.get("blur") or [], mute=e.get("mute") or [], teaser=e.get("teaser") if cfg.cold_open else None,
@@ -662,6 +662,11 @@ class App:
                 meta["alt_titles"] = verdict["alt_titles"]
             if verdict.get("alt_descriptions"):
                 meta["alt_descriptions"] = verdict["alt_descriptions"]
+            if cfg.question_ab:
+                with_q = bool(clip_id % 2 == 1 and verdict.get("question"))
+                edit["question_arm"] = "с вопросом зрителям" if with_q else "без вопроса"
+                if with_q:
+                    edit["question"] = verdict["question"]
             if ctx.get("want_context") and verdict.get("context"):
                 edit["context"] = verdict["context"]
             if verdict.get("trim"):
