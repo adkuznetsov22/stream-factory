@@ -602,7 +602,7 @@ class App:
             light = await self._light_copy(clip_id, src, trim, clip_dir)
             vid = await safe_describe(self.http, self.s, light, ctx, st.display_name, st.title, "") if light else None
             if vid:
-                tr("video", "Видео-разбор: журнал событий", None, model=vid["model"], cost=vid["cost"], events=vid["events"], state=vid["state"], caster=vid["caster"],
+                tr("video", "Видео-разбор: журнал событий", None, broadcast=vid.get("broadcast"), model=vid["model"], cost=vid["cost"], events=vid["events"], state=vid["state"], caster=vid["caster"],
                    gameplay_share=vid["gameplay_share"])
             else:
                 tr("video", "Видео-разбор не получился, обычный порядок: сначала речь", "skip")
@@ -631,7 +631,7 @@ class App:
             meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
         short = bool(cfg.short_ab and clip_id % 2 == 1)
         ctx = {**ctx, "short": short}
-        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "", **({"ab": "short" if short else "long"} if cfg.short_ab else {}),
+        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "", **({"ab": "short" if short else "long"} if cfg.short_ab else {}), **({"broadcast": vid["broadcast"]} if vid and vid.get("broadcast") else {}),
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]

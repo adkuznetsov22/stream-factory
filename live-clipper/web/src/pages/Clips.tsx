@@ -168,6 +168,8 @@ function Detail({ id, targets, onChanged, onNext, focus }: { id: number; targets
       {c.streamer.avatar && <img src={c.streamer.avatar} className="size-7 rounded-full" />}
       <div className="flex-1"><div className="font-semibold">{c.streamer.name} · клип #{c.id}</div>
         <div className="text-xs text-muted">★ {c.score.toFixed(1)} · {ago(c.created_at)}{c.timings?.rendered != null ? ` · готов через ${Math.round(c.timings.rendered)} с после момента` : ""}{c.stream_title ? ` · «${c.stream_title.slice(0, 60)}»` : ""}</div></div>
+      {c.edit?.broadcast === "official" && <Badge tone="warn" title="В кадре официальная трансляция турнира (графика организатора, студия, официальные комментаторы). Правила PGL запрещают её перетрансляцию: возможны жалобы и блокировки. Лучше публиковать клипы, где главное реакция стримера.">официальный эфир · риск жалоб</Badge>}
+      {c.edit?.broadcast === "creator" && <Badge tone="ok" title="В кадре главное стример или комментатор: безопаснее по правам">реакция стримера</Badge>}
       <Badge tone={(STATUS[c.status] ?? ["", "muted"])[1]}>{(STATUS[c.status] ?? [c.status])[0]}</Badge>
       {c.has_file && <a href={`/media/${c.id}/clip.mp4`} download={`clip_${c.id}.mp4`}><Button size="sm" variant="ghost" icon={<Download className="size-3.5" />} /></a>}
     </div>

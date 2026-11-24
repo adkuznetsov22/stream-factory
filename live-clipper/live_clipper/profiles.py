@@ -73,7 +73,7 @@ def context(project: dict | None) -> dict:
 OVERRIDES = {
     "trigger_score": (float, 0.5, 100), "cooldown": (float, 10, 3600), "clip_before": (float, 5, 90), "clip_after": (float, 5, 90),
     "process_min_score": (float, 0, 100), "min_speech_words": (int, 0, 200), "min_hook": (float, 0, 10),
-    "auto_skip_virality": (float, 0, 100), "trust_detector_score": (float, 0, 100), "cold_open": (bool, 0, 1), "short_ab": (bool, 0, 1),
+    "auto_skip_virality": (float, 0, 100), "trust_detector_score": (float, 0, 100), "cold_open": (bool, 0, 1), "short_ab": (bool, 0, 1), "no_official_auto": (bool, 0, 1),
 }
 
 

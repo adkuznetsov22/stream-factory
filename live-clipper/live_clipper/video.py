@@ -23,6 +23,7 @@ PROMPT = """Ты видишь и слышишь фрагмент трансля�
 {{"events": [{{"t": секунда_от_начала, "what": "что произошло в игре или на экране", "evidence": "чем это подтверждается: панель игроков, счёт, лента убийств, голос комментатора", "sure": "видно" | "слышно" | "догадка"}}],
  "state": "счёт, карта, стадия раунда, кто с кем играет, если видно; иначе пустая строка",
  "speech": [{{"t": секунда, "text": "дословная фраза, которую реально слышно"}}],
+ "broadcast": "official" (официальная трансляция турнира: графика и логотипы организатора, студия, официальные комментаторы, повторы) | "spectator" (игровой клиент или спектатор без студийной графики) | "creator" (в кадре главное сам стример или комментатор крупным планом, игра на втором плане) | "other",
  "caster": "как звучит комментатор или стример: спокойно, оживлён, кричит, смеётся",
  "gameplay_share": доля фрагмента, где идёт настоящая игра, число от 0 до 1}}
 
@@ -53,7 +54,8 @@ def _clean(out: dict) -> dict:
         share = max(0.0, min(float(out.get("gameplay_share", 0)), 1.0))
     except (TypeError, ValueError):
         share = None
-    return {"events": events, "speech": speech, "state": str(out.get("state") or "")[:200], "caster": str(out.get("caster") or "")[:160], "gameplay_share": share}
+    broadcast = out.get("broadcast") if out.get("broadcast") in ("official", "spectator", "creator") else "other"
+    return {"events": events, "speech": speech, "broadcast": broadcast, "state": str(out.get("state") or "")[:200], "caster": str(out.get("caster") or "")[:160], "gameplay_share": share}
 
 
 async def describe(client: httpx.AsyncClient, s: Settings, video: Path, ctx: dict, name: str, stream_title: str, speech: str) -> dict | None:

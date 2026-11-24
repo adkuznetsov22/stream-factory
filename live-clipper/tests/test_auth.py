@@ -2220,3 +2220,29 @@ def test_stale_posts_requeue_and_gql_retry():
 
 
 test_stale_posts_requeue_and_gql_retry()
+
+
+def test_official_feed_is_marked_and_kept_out_of_auto():
+    import time
+    from live_clipper import video
+    assert video._clean({"broadcast": "official"})["broadcast"] == "official"
+    assert video._clean({"broadcast": "что-то"})["broadcast"] == "other" and video._clean({})["broadcast"] == "other"
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        pid = a.default_project_id
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A"}, project_id=pid)
+        a.store.update_target(t, enabled=1, check_ok=1, mode="auto", min_score=0)
+        f = Path(tmp) / "c.mp4"; f.write_bytes(b"v")
+        ids = {}
+        for kind in ("official", "creator"):
+            cid = a.store.add("x", 0, 1, 5.0)
+            a.store.update(cid, status="ready", project_id=pid, path=str(f), created_at=time.time(), judge={"virality": 70, "hook": 7}, edit={"broadcast": kind})
+            ids[kind] = cid
+        assert {x["id"] for x in a.publisher.candidates(a.store.target(t), limit=10)} == set(ids.values()), "by default both are candidates"
+        a.store.update_project(pid, overrides={"no_official_auto": True})
+        a._cfg.clear()
+        assert {x["id"] for x in a.publisher.candidates(a.store.target(t), limit=10)} == {ids["creator"]}, "the official feed waits for a human"
+        print("ok: official feed marked and kept out of auto")
+
+
+test_official_feed_is_marked_and_kept_out_of_auto()
