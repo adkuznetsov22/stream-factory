@@ -84,7 +84,7 @@ export type Clip = {
 export function scopeStatus(s: Status | null, project: number): Status | null {
   if (!s || !project) return s;
   const d = s.by_project?.[project];
-  return { ...s, channels: s.channels.filter((c: any) => c.project_id === project), targets: s.targets.filter((t) => t.project_id === project),
+  return { ...s, channels: s.channels.filter((c: any) => (c.project_ids ?? [c.project_id]).includes(project)), targets: s.targets.filter((t) => t.project_id === project),
     ...(d ? { day: { clips: d.clips, published: d.published, errors: d.errors, duplicates: d.duplicates, posts: d.posts }, pending_review: d.pending_review } : {}) };
 }
 

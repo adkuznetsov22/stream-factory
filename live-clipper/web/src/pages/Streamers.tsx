@@ -5,7 +5,7 @@ import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Segmented,
 import { Tags } from "./Settings";
 
 type S = { login: string; display_name: string | null; avatar: string | null; list: string; layout: string; facecam: number[] | null; sensitivity: number;
-  hashtags: string[] | null; live: boolean; viewers: number | null; title: string | null; last_live_at: number | null; has_preview: boolean; stats: { clips: number; published: number; avg_score: number | null } };
+  hashtags: string[] | null; projects: { id: number; name: string; list: string }[]; live: boolean; viewers: number | null; title: string | null; last_live_at: number | null; has_preview: boolean; stats: { clips: number; published: number; avg_score: number | null } };
 
 function FacecamPicker({ s, onSave }: { s: S; onSave: (rect: number[] | null) => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -56,7 +56,8 @@ export default function Streamers() {
           <th className="font-medium">Статус</th><th className="font-medium">Клипы за 24 ч</th><th className="font-medium">Ролик</th><th className="font-medium">Чувствительность</th><th /></tr></thead>
           <tbody>{rows.map((s) => <tr key={s.login} className="border-b border-line last:border-0 hover:bg-panel2/40">
             <td className="px-4 py-2.5"><div className="flex items-center gap-3">{s.avatar ? <img src={s.avatar} className="size-8 rounded-full" /> : <div className="size-8 rounded-full bg-panel2" />}
-              <div><div className="font-medium">{s.display_name ?? s.login}</div><a href={`https://twitch.tv/${s.login}`} target="_blank" className="text-xs text-muted hover:text-fg">twitch.tv/{s.login}</a></div></div></td>
+              <div><div className="font-medium">{s.display_name ?? s.login}</div><a href={`https://twitch.tv/${s.login}`} target="_blank" className="text-xs text-muted hover:text-fg">twitch.tv/{s.login}</a>
+              {(s.projects ?? []).length > 1 && <div className="mt-1 flex flex-wrap gap-1">{s.projects.map((p) => <Badge key={p.id} tone={p.list === "black" ? "err" : p.id === getProject() ? "accent" : undefined}>{p.name}{p.list === "black" ? " (чёрный)" : ""}</Badge>)}</div>}</div></div></td>
             <td>{s.live ? <div><Badge tone="err">● в эфире · {num(s.viewers)}</Badge><div className="mt-1 max-w-56 truncate text-xs text-muted">{s.title}</div></div> : <span className="text-xs text-muted">был {ago(s.last_live_at)}</span>}</td>
             <td className="text-xs">{s.stats.clips} клипов · {s.stats.published} опубл.{s.stats.avg_score != null && <div className="text-muted">средний балл {s.stats.avg_score}</div>}</td>
             <td className="text-xs">{s.layout === "facecam" ? "вебка сверху" : s.layout === "full" ? "на весь экран" : s.layout === "blur" ? "размытый фон" : "по умолчанию"}
@@ -67,7 +68,7 @@ export default function Streamers() {
               {tab !== "black" && <Button size="sm" variant="ghost" onClick={() => put(s.login, { list: "black" }, "В чёрном списке")}>в чёрный</Button>}
               <Button size="sm" variant="ghost" icon={<Crop className="size-3.5" />} onClick={() => setPick(s)}>вебка</Button>
               <Button size="sm" onClick={() => setEdit({ ...s, hashtags: s.hashtags ?? [] })}>профиль</Button>
-              {tab !== "auto" && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => confirm(`Удалить ${s.login}?`) && run("d", () => api(`/api/streamers/${s.login}`, { method: "DELETE" })).then(reload)} />}
+              {tab !== "auto" && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => confirm((s.projects ?? []).length > 1 && getProject() ? `Убрать ${s.login} из проекта «${current?.name}»? В других проектах он останется.` : `Удалить ${s.login}?`) && run("d", () => api(`/api/streamers/${s.login}${getProject() ? `?project=${getProject()}` : ""}`, { method: "DELETE" })).then(reload)} />}
             </div></td></tr>)}</tbody></table>}
     </Card>
     <Modal open={!!pick} onClose={() => setPick(null)} title={`Вебка: ${pick?.display_name ?? pick?.login}`} wide>
@@ -75,12 +76,17 @@ export default function Streamers() {
     </Modal>
     <Modal open={!!edit} onClose={() => setEdit(null)} title={`Профиль: ${edit?.display_name ?? edit?.login}`}>
       {edit && <div className="space-y-4">
+        <Field label="Проекты" hint="Один стример может участвовать в нескольких проектах. Клип попадёт в тот проект, чья игра сейчас в эфире. Если игра подходит нескольким проектам, у каждого будет свой клип.">
+          <div className="space-y-1.5">{projects.map((p) => { const cur = (edit.projects ?? []).find((x) => x.id === p.id);
+            return <div key={p.id} className="flex items-center gap-2 text-sm"><label className="flex flex-1 items-center gap-2"><input type="checkbox" checked={!!cur}
+              onChange={(e) => setEdit({ ...edit, projects: e.target.checked ? [...(edit.projects ?? []), { id: p.id, name: p.name, list: "white" }] : (edit.projects ?? []).filter((x) => x.id !== p.id) })} />{p.name}<span className="text-xs text-muted">{p.game_name}</span></label>
+              {cur && <Select className="w-36" value={cur.list} onChange={(e) => setEdit({ ...edit, projects: (edit.projects ?? []).map((x) => x.id === p.id ? { ...x, list: e.target.value } : x) })}><option value="white">пишем</option><option value="black">не пишем</option></Select>}</div>; })}</div></Field>
         <Field label="Раскладка ролика"><Select value={edit.layout ?? ""} onChange={(e) => setEdit({ ...edit, layout: e.target.value })}>
           <option value="">как в настройках</option><option value="blur">геймплей по центру, размытый фон</option><option value="facecam" disabled={!edit.facecam}>вебка сверху (нужно отметить вебку)</option><option value="full">игра на весь экран</option></Select></Field>
         <Field label={`Чувствительность ×${edit.sensitivity}`} hint="Выше 1 — клипов больше (для спокойных стримеров), ниже 1 — меньше (для стримеров с вечно орущим чатом).">
           <input type="range" min={0.3} max={3} step={0.1} value={edit.sensitivity} onChange={(e) => setEdit({ ...edit, sensitivity: +e.target.value })} className="w-full" /></Field>
         <Field label="Свои хэштеги" hint="Добавляются к общим хэштегам."><Tags value={edit.hashtags ?? []} onChange={(v) => setEdit({ ...edit, hashtags: v })} /></Field>
-        <Button variant="primary" onClick={() => put(edit.login, { layout: edit.layout, sensitivity: edit.sensitivity, hashtags: edit.hashtags }, "Профиль сохранён").then(() => setEdit(null))}>Сохранить</Button>
+        <Button variant="primary" onClick={() => put(edit.login, { layout: edit.layout, sensitivity: edit.sensitivity, hashtags: edit.hashtags, ...((edit.projects ?? []).length ? { projects: edit.projects.map((x) => ({ id: x.id, list: x.list })) } : {}) }, "Профиль сохранён").then(() => setEdit(null))}>Сохранить</Button>
       </div>}
     </Modal>
   </>;

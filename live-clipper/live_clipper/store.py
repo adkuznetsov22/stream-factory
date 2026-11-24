@@ -38,6 +38,8 @@ CREATE INDEX IF NOT EXISTS pub_target ON publications (target_id, status, done_a
 CREATE TABLE IF NOT EXISTS streamers (
     login TEXT PRIMARY KEY, display_name TEXT, avatar TEXT, list TEXT DEFAULT 'white', layout TEXT DEFAULT '',
     facecam TEXT, sensitivity REAL DEFAULT 1.0, hashtags TEXT, created_at REAL, last_live_at REAL);
+CREATE TABLE IF NOT EXISTS streamer_projects (
+    login TEXT, project_id INTEGER, list TEXT DEFAULT 'white', PRIMARY KEY (login, project_id));
 CREATE TABLE IF NOT EXISTS viewer_clips (
     slug TEXT PRIMARY KEY, login TEXT, title TEXT, created REAL, duration REAL, views INTEGER,
     curator TEXT, seen_at REAL, views_at REAL, clip_id INTEGER);
@@ -262,6 +264,8 @@ class Store:
         first = self.projects()[0]["id"]
         for table in ("clips", "targets", "streamers"):
             self.db.execute(f"UPDATE {table} SET project_id = ? WHERE project_id IS NULL", (first,))
+        self.db.execute("INSERT OR IGNORE INTO streamer_projects (login, project_id, list) "
+                        "SELECT login, project_id, COALESCE(list, 'white') FROM streamers WHERE project_id IS NOT NULL")
         self.db.commit()
         return first
 
@@ -320,23 +324,70 @@ class Store:
 
     # streamers
     def streamers(self, list_name: str | None = None, project_id: int = 0) -> list[dict]:
-        where, args = [], []
-        if list_name:
-            where.append("list = ?"); args.append(list_name)
+        """With a project: its members, `list` being the list the streamer has in THAT project."""
         if project_id:
-            where.append("project_id = ?"); args.append(project_id)
-        return self.rows("SELECT * FROM streamers" + (" WHERE " + " AND ".join(where) if where else "")
-                         + (" ORDER BY login" if list_name else " ORDER BY list DESC, login"), *args)
+            where, args = ["sp.project_id = ?"], [project_id]
+            if list_name:
+                where.append("sp.list = ?"); args.append(list_name)
+            rows = self.rows("SELECT s.*, sp.list AS member_list FROM streamers s JOIN streamer_projects sp ON sp.login = s.login WHERE "
+                             + " AND ".join(where) + " ORDER BY sp.list DESC, s.login", *args)
+            return [{**{k: v for k, v in r.items() if k != "member_list"}, "list": r["member_list"]} for r in rows]
+        return self.rows("SELECT * FROM streamers" + (" WHERE list = ?" if list_name else "")
+                         + (" ORDER BY login" if list_name else " ORDER BY list DESC, login"), *([list_name] if list_name else []))
 
     def streamer(self, login: str) -> dict | None:
         return self.row("SELECT * FROM streamers WHERE login = ?", login)
 
-    def upsert_streamer(self, login: str, **fields):
+    def memberships(self) -> dict[str, dict[int, str]]:
+        """{login: {project_id: 'white' | 'black' | 'auto'}}: one streamer may take part in several projects."""
+        out: dict[str, dict[int, str]] = {}
+        for r in self.rows("SELECT login, project_id, list FROM streamer_projects"):
+            out.setdefault(r["login"], {})[r["project_id"]] = r["list"]
+        return out
+
+    def set_memberships(self, login: str, items: list[tuple[int, str]]):
+        """Replace the streamer's projects; the first one stays the primary (streamers.project_id / list)."""
         login = login.lower()
-        if not self.streamer(login):
+        self.upsert_streamer(login)
+        self.db.execute("DELETE FROM streamer_projects WHERE login = ?", (login,))
+        for pid, lst in items:
+            self.db.execute("INSERT OR REPLACE INTO streamer_projects (login, project_id, list) VALUES (?, ?, ?)", (login, pid, lst))
+        first = items[0] if items else (None, "white")
+        self.db.execute("UPDATE streamers SET project_id = ?, list = ? WHERE login = ?", (first[0], first[1], login))
+        self.db.commit()
+
+    def remove_membership(self, login: str, project_id: int):
+        """Leave one project; the streamer profile itself goes away with the last project."""
+        login = login.lower()
+        self.db.execute("DELETE FROM streamer_projects WHERE login = ? AND project_id = ?", (login, project_id))
+        left = self.rows("SELECT project_id, list FROM streamer_projects WHERE login = ? ORDER BY project_id", login)
+        if left:
+            self.db.execute("UPDATE streamers SET project_id = ?, list = ? WHERE login = ?", (left[0]["project_id"], left[0]["list"], login))
+        else:
+            self.db.execute("DELETE FROM streamers WHERE login = ?", (login,))
+        self.db.commit()
+
+    def upsert_streamer(self, login: str, **fields):
+        """`project_id` adds the streamer to that project (never moves it); `list` applies to that project, else to the primary one."""
+        login = login.lower()
+        have = self.streamer(login)
+        if not have:
             self.execute("INSERT INTO streamers (login, created_at) VALUES (?, ?)", login, time.time())
+            have = self.streamer(login)
+        pid, lst = fields.get("project_id"), fields.get("list")
+        if pid:
+            known = self.row("SELECT list FROM streamer_projects WHERE login = ? AND project_id = ?", login, pid)
+            self.execute("INSERT OR REPLACE INTO streamer_projects (login, project_id, list) VALUES (?, ?, ?)",
+                         login, pid, lst or (known["list"] if known else None) or "white")
+            if have.get("project_id"):
+                fields.pop("project_id")
+                if have["project_id"] != pid:
+                    fields.pop("list", None)
+        elif lst and have.get("project_id"):
+            self.execute("UPDATE streamer_projects SET list = ? WHERE login = ? AND project_id = ?", lst, login, have["project_id"])
         if fields:
             self._update("streamers", login, fields, key="login")
 
     def delete_streamer(self, login: str):
+        self.execute("DELETE FROM streamer_projects WHERE login = ?", login)
         self.execute("DELETE FROM streamers WHERE login = ?", login)

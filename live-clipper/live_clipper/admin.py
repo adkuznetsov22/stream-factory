@@ -54,7 +54,7 @@ def status(app: "App") -> dict:
         hist = list(ch.detector.history)[-300:]
         channels.append({
             "login": login, "name": ch.stream.display_name, "title": ch.stream.title, "game": ch.stream.game,
-            "project_id": ch.project_id,
+            "project_id": ch.project_id, "project_ids": ch.project_ids,
             "avatar": ch.stream.avatar, "viewers": ch.stream.viewers, "list": prof.get("list", "auto"),
             "since": ch.started, "buffered_s": len(ch.recorder.segments) * s.segment_seconds,
             "recording": now - ch.recorder.latest_wall < 15, "warming": now - ch.started < s.warmup_seconds,
@@ -854,9 +854,9 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- live ----
     @api.post("/api/channels/{login}/clip")
-    async def clip_now(login: str, seconds: float = Body(30, embed=True)):
+    async def clip_now(login: str, seconds: float = Body(30, embed=True), project_id: int | None = Body(None, embed=True)):
         try:
-            return {"clip_id": app.manual_clip(login, max(5.0, min(seconds, app.s.buffer_seconds - 10)))}
+            return {"clip_id": app.manual_clip(login, max(5.0, min(seconds, app.s.buffer_seconds - 10)), project_id or None)}
         except KeyError:
             raise HTTPException(404, "стрим не пишется")
 
@@ -989,12 +989,12 @@ def create_api(app: "App") -> FastAPI:
         now = time.time()
         return {**p, "auto_discover": bool(p["auto_discover"]), "profile": profiles.normalize(p.get("profile")),
                 "overrides": profiles.clean_overrides(p.get("overrides"), LAYOUTS),
-                "streamers": store.row("SELECT COUNT(*) AS n FROM streamers WHERE project_id = ?", p["id"])["n"],
+                "streamers": store.row("SELECT COUNT(*) AS n FROM streamer_projects WHERE project_id = ?", p["id"])["n"],
                 "targets": store.row("SELECT COUNT(*) AS n FROM targets WHERE project_id = ?", p["id"])["n"],
                 "modes": {m: store.row("SELECT COUNT(*) AS n FROM targets WHERE project_id = ? AND mode = ?", p["id"], m)["n"] for m in ("manual", "auto")},
                 "clips_24h": store.row("SELECT COUNT(*) AS n FROM clips WHERE project_id = ? AND created_at > ?",
                                        p["id"], now - 86400)["n"],
-                "live": sum(1 for ch in app.channels.values() if ch.project_id == p["id"])}
+                "live": sum(1 for ch in app.channels.values() if p["id"] in ch.project_ids)}
 
     def project_fields(body: dict) -> dict:
         out = {}
@@ -1226,11 +1226,14 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
     # ---- streamers ----
     @api.get("/api/streamers")
     def streamers(project: int = 0):
-        live = {login: ch for login, ch in app.channels.items() if not project or ch.project_id == project}
+        live = {login: ch for login, ch in app.channels.items() if not project or project in ch.project_ids}
+        names = {pr["id"]: pr["name"] for pr in store.projects()}
+        member = store.memberships()
         out = []
         for p in store.streamers(project_id=project):
             ch = live.get(p["login"])
-            out.append({**p, "live": bool(ch), "viewers": ch.stream.viewers if ch else None,
+            out.append({**p, "projects": [{"id": pid, "name": names.get(pid, "?"), "list": lst} for pid, lst in sorted(member.get(p["login"], {}).items())],
+                        "live": bool(ch), "viewers": ch.stream.viewers if ch else None,
                         "title": ch.stream.title if ch else None,
                         "has_preview": (app.previews / f"{p['login']}.jpg").exists()})
         known = {p["login"] for p in out}
@@ -1238,6 +1241,7 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
             if login not in known:
                 out.append({"login": login, "display_name": ch.stream.display_name, "avatar": ch.stream.avatar,
                             "list": "auto", "layout": "", "facecam": None, "sensitivity": 1.0, "hashtags": [],
+                            "projects": [{"id": pid, "name": names.get(pid, "?"), "list": "auto"} for pid in ch.project_ids],
                             "live": True, "viewers": ch.stream.viewers, "title": ch.stream.title,
                             "has_preview": (app.previews / f"{login}.jpg").exists()})
         stats = {r["login"]: r for r in store.rows(
@@ -1268,6 +1272,15 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
             if not store.project(int(body["project_id"])):
                 raise HTTPException(400, "проект не найден")
             fields["project_id"] = int(body["project_id"])
+        sets = None
+        if "projects" in body:
+            sets = []
+            for item in body["projects"]:
+                if not store.project(int(item["id"])) or item.get("list", "white") not in ("white", "black"):
+                    raise HTTPException(400, "projects: [{id, list: white | black}] для существующих проектов")
+                sets.append((int(item["id"]), item.get("list", "white")))
+            if not sets:
+                raise HTTPException(400, "стример должен участвовать хотя бы в одном проекте (или удалите его)")
         if "sensitivity" in body:
             fields["sensitivity"] = max(0.3, min(float(body["sensitivity"]), 3.0))
         if "hashtags" in body:
@@ -1278,8 +1291,10 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
         if not store.streamer(login):
             fields.setdefault("project_id", (ch.project_id if ch else None) or app.default_project_id)
         store.upsert_streamer(login, **fields)
+        if sets:
+            store.set_memberships(login, sets)
         app.reload_profiles()
-        return store.streamer(login)
+        return {**store.streamer(login), "projects": [{"id": pid, "list": lst} for pid, lst in sorted(store.memberships().get(login, {}).items())]}
 
     @api.post("/api/streamers/{login}/facecam/auto")
     async def facecam_auto(login: str):
@@ -1293,8 +1308,12 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
         return {"facecam": rect, "message": None if rect else "Вебку не нашёл: отметьте её мышкой"}
 
     @api.delete("/api/streamers/{login}")
-    async def delete_streamer(login: str):
-        store.delete_streamer(login.lower())
+    async def delete_streamer(login: str, project: int = 0):
+        """With ?project=ID the streamer only leaves that project (and disappears with the last one); without it, all projects."""
+        if project:
+            store.remove_membership(login.lower(), project)
+        else:
+            store.delete_streamer(login.lower())
         app.reload_profiles()
         return {"ok": True}
 

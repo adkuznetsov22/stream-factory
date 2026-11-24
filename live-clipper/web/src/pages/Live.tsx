@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { MessageSquare, Radio, Scissors, Volume2 } from "lucide-react";
-import { api, clock, dur, num } from "../api";
+import { api, clock, dur, num, getProject } from "../api";
 import { useLive } from "../main";
 import { Badge, Button, Card, Empty, Modal, PageHeader, Select, Sparkline, useAction } from "../ui";
 
@@ -19,7 +19,7 @@ export default function Live() {
   const [open, setOpen] = useState<string | null>(null);
   const [made, setMade] = useState<Record<string, number>>({});
   if (!s) return null;
-  const clipNow = (login: string) => run(login, () => api<{ clip_id: number }>(`/api/channels/${login}/clip`, { body: { seconds: secs[login] ?? 30 } }))
+  const clipNow = (login: string) => run(login, () => api<{ clip_id: number }>(`/api/channels/${login}/clip`, { body: { seconds: secs[login] ?? 30, project_id: getProject() || null } }))
     .then((r) => r && setMade((m) => ({ ...m, [login]: r.clip_id })));
   const ch = s.channels.find((c) => c.login === open);
   return <>

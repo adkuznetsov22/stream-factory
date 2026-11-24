@@ -1357,3 +1357,54 @@ def test_cold_open_joins_teaser_and_clip_without_buffering():
 
 
 test_cold_open_joins_teaser_and_clip_without_buffering()
+
+
+def test_streamer_in_several_projects():
+    import asyncio
+    from types import SimpleNamespace
+    from live_clipper.twitch import LiveStream
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        gta = a.default_project_id
+        cs = c.post("/api/projects", json={"name": "CS2", "game_name": "Counter-Strike", "language": "ru", "min_viewers": 3000, "max_streams": 8, "auto_discover": False}).json()["id"]
+        # a legacy streamer (project_id + list only) gets its membership on start
+        a.store.upsert_streamer("old", list="white", project_id=gta)
+        a.store.execute("DELETE FROM streamer_projects")
+        a.store.default_project("GTA 6", "", "ru", 100, 5, True)
+        assert a.store.memberships()["old"] == {gta: "white"}, a.store.memberships()
+        # adding a second project never moves the streamer; list applies to the named project
+        a.store.upsert_streamer("old", project_id=cs, list="black")
+        assert a.store.memberships()["old"] == {gta: "white", cs: "black"} and a.store.streamer("old")["project_id"] == gta and a.store.streamer("old")["list"] == "white"
+        a.store.upsert_streamer("old", list="black")
+        assert a.store.memberships()["old"] == {gta: "black", cs: "black"}, "a bare list change applies to the primary project"
+        a.store.upsert_streamer("old", project_id=cs, list="white")
+        a.reload_profiles()
+        assert a.project_settings(a.store.project(cs)).whitelist == ["old"] and "old" in a.project_settings(a.store.project(gta)).blacklist
+        assert "old" in a.s.whitelist and "old" not in a.s.blacklist, "black in one project only does not block the stream everywhere"
+        # API: scoped list shows that project's list, all projects are reported
+        r = c.get(f"/api/streamers?project={cs}").json()
+        assert [x["login"] for x in r] == ["old"] and r[0]["list"] == "white" and {p["id"]: p["list"] for p in r[0]["projects"]} == {gta: "black", cs: "white"}, r
+        assert c.put("/api/streamers/old", json={"projects": []}).status_code == 400
+        assert c.put("/api/streamers/old", json={"projects": [{"id": 999, "list": "white"}]}).status_code == 400
+        assert c.put("/api/streamers/old", json={"projects": [{"id": gta, "list": "white"}, {"id": cs, "list": "white"}]}).status_code == 200
+        assert a.store.memberships()["old"] == {gta: "white", cs: "white"}
+        # one stream, both projects follow it: one clip each, in its own folder
+        st = LiveStream("old", "Old", "1", 5000, "Counter-Strike", "матч", None)
+        a.channels["old"] = SimpleNamespace(stream=st, project_ids=[gta, cs], project_id=gta)
+        m = SimpleNamespace(login="old", start=100.0, end=120.0, score=9.0, reasons={}, chat=[])
+        first = a.submit(m)
+        ids = [x["id"] for x in a.store.rows("SELECT id FROM clips WHERE login = 'old' ORDER BY id")]
+        assert len(ids) == 2 and ids[0] == first and [a.store.clip(i)["project_id"] for i in ids] == [gta, cs]
+        man = a.submit(m, manual=True)
+        assert a.store.clip(man)["project_id"] == gta
+        man2 = a.submit(m, manual=True, project_id=cs)
+        assert a.store.clip(man2)["project_id"] == cs and len(a.store.rows("SELECT id FROM clips WHERE login = 'old'")) == 4
+        # leaving one project keeps the streamer elsewhere; the last one removes it
+        assert c.delete(f"/api/streamers/old?project={gta}").status_code == 200
+        assert a.store.memberships()["old"] == {cs: "white"} and a.store.streamer("old")["project_id"] == cs
+        assert c.delete(f"/api/streamers/old?project={cs}").status_code == 200 and a.store.streamer("old") is None and "old" not in a.store.memberships()
+        print("ok: streamer in several projects")
+
+
+test_streamer_in_several_projects()

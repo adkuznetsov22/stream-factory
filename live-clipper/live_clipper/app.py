@@ -70,9 +70,9 @@ class _ProjectView:
 
 
 class Channel:
-    def __init__(self, stream: LiveStream, app: "App", project_id: int | None = None):
+    def __init__(self, stream: LiveStream, app: "App", project_ids: list[int] | None = None):
         self.stream = stream
-        self.project_id = project_id
+        self.project_ids = list(project_ids or [])
         self.misses = 0
         self.started = time.time()
         self.last_preview = 0.0
@@ -81,6 +81,11 @@ class Channel:
                                  sensitivity=lambda: app.profile(stream.login).get("sensitivity") or 1.0)
         self.recorder = Recorder(stream.login, app.s, on_segment=app.on_segment)
         self.tasks = [asyncio.create_task(self.recorder.run()), asyncio.create_task(self.chat.run())]
+
+    @property
+    def project_id(self) -> int | None:
+        """The primary project: the one that tunes detection; every project in project_ids gets its own clip of a moment."""
+        return self.project_ids[0] if self.project_ids else None
 
     async def stop(self):
         await self.recorder.stop()
@@ -183,8 +188,11 @@ class App:
 
     def reload_profiles(self):
         self.profiles = {p["login"]: p for p in self.store.streamers()}
-        self.s.whitelist = [k for k, p in self.profiles.items() if p["list"] == "white"]
-        self.s.blacklist = [k for k, p in self.profiles.items() if p["list"] == "black"]
+        self.memberships = self.store.memberships()
+        for login, p in self.profiles.items():
+            self.memberships.setdefault(login, {p.get("project_id") or self.default_project_id: p["list"]})
+        self.s.whitelist = [k for k, m in self.memberships.items() if "white" in m.values()]
+        self.s.blacklist = [k for k, m in self.memberships.items() if m and set(m.values()) == {"black"}]
         self.discovery_kick.set()
 
     def profile(self, login: str) -> dict:
@@ -276,32 +284,32 @@ class App:
 
     def project_settings(self, project: dict) -> Settings:
         pid = project["id"]
-        profs = [p for p in self.profiles.values() if (p.get("project_id") or self.default_project_id) == pid]
+        members = {login: m[pid] for login, m in self.memberships.items() if pid in m}
         return self.s.model_copy(update={
             "game_name": project["game_name"] or (self.s.game_name if pid == self.default_project_id else ""), "language": project["language"] or self.s.language,
             "min_viewers": project["min_viewers"], "max_streams": project["max_streams"],
             "auto_discover": bool(project["auto_discover"]),
-            "whitelist": [p["login"] for p in profs if p["list"] == "white"],
-            "blacklist": [p["login"] for p in profs if p["list"] == "black"],
+            "whitelist": [login for login, lst in members.items() if lst == "white"],
+            "blacklist": [login for login, lst in members.items() if lst == "black"],
         })
 
     async def discovery_loop(self):
         while True:
             try:
-                streams: dict[str, tuple[LiveStream, int]] = {}
+                streams: dict[str, tuple[LiveStream, list[int]]] = {}
                 for project in self.store.projects():
                     for st in await discover(self.http, self.project_settings(project)):
-                        streams.setdefault(st.login, (st, project["id"]))
-                for login, (st, pid) in streams.items():
+                        streams.setdefault(st.login, (st, []))[1].append(project["id"])
+                for login, (st, pids) in streams.items():
                     if login in self.profiles:
                         self.store.upsert_streamer(login, display_name=st.display_name, avatar=st.avatar,
                                                    last_live_at=time.time())
                     if login in self.channels:
                         ch = self.channels[login]
-                        ch.stream, ch.misses, ch.project_id = st, 0, pid
+                        ch.stream, ch.misses, ch.project_ids = st, 0, pids
                     else:
-                        log.info("старт записи %s (%d зрителей, проект %d)", st.display_name, st.viewers, pid)
-                        self.channels[login] = Channel(st, self, pid)
+                        log.info("старт записи %s (%d зрителей, проекты %s)", st.display_name, st.viewers, pids)
+                        self.channels[login] = Channel(st, self, pids)
                 blocked = set(self.s.blacklist)
                 for login in list(self.channels):
                     if login not in streams:
@@ -343,18 +351,24 @@ class App:
                 log.info("момент #%d %s — дубль #%d %s (совместный стрим)", c["id"], c["login"], clip_id, m.login)
             return
 
-    def submit(self, m: Moment, manual: bool = False, source: str = "detector") -> int:
-        clip_id = self.store.add(m.login, m.start, m.end, m.score, manual=manual)
-        self.store.update(clip_id, source="manual" if manual else source)
+    def submit(self, m: Moment, manual: bool = False, source: str = "detector", project_id: int | None = None) -> int:
+        """A moment becomes one clip per project that follows this stream (a streamer may take part in several projects);
+        a manual clip goes to the given project or the primary one. Returns the id of the first clip."""
         ch = self.channels.get(m.login)
-        reasons = {**m.reasons, "chat_sample": m.chat[-30:]}
-        self.store.update(clip_id, reasons=reasons, stream_title=ch.stream.title if ch else None,
-                          project_id=(ch.project_id if ch else None) or self.default_project_id)
-        if not manual:
-            self._dedup(clip_id, m)
-        self.enqueue(("new", clip_id, m, time.time()), -1e9 if manual else -m.score)
-        log.info("момент #%d %s балл=%.1f%s", clip_id, m.login, m.score, " (вручную)" if manual else "")
-        return clip_id
+        chp = list(getattr(ch, "project_ids", None) or [])
+        pids = [project_id] if project_id else (chp[:1] if manual else chp) or [self.default_project_id]
+        first = 0
+        for pid in pids:
+            clip_id = self.store.add(m.login, m.start, m.end, m.score, manual=manual)
+            self.store.update(clip_id, source="manual" if manual else source)
+            reasons = {**m.reasons, "chat_sample": m.chat[-30:]}
+            self.store.update(clip_id, reasons=reasons, stream_title=ch.stream.title if ch else None, project_id=pid)
+            if not manual:
+                self._dedup(clip_id, m)
+            self.enqueue(("new", clip_id, m, time.time()), -1e9 if manual else -m.score)
+            log.info("момент #%d %s балл=%.1f проект %s%s", clip_id, m.login, m.score, pid, " (вручную)" if manual else "")
+            first = first or clip_id
+        return first
 
     def enqueue(self, item: tuple, priority: float):
         """Strongest moments are processed first; a clip somebody is waiting for goes ahead of all."""
@@ -402,7 +416,7 @@ class App:
         finally:
             self.en_pending.discard(clip_id)
 
-    def manual_clip(self, login: str, seconds: float) -> int:
+    def manual_clip(self, login: str, seconds: float, project_id: int | None = None) -> int:
         ch = self.channels.get(login)
         if not ch or not ch.recorder.segments:
             raise KeyError(login)
@@ -410,7 +424,7 @@ class App:
         start = max(end - seconds, ch.recorder.segments[0].wall_start)
         m = Moment(login, end - 5, end - 2, round(ch.detector.last_score, 2), start, end,
                    ch.chat.messages_between(start, end), {"manual": True})
-        return self.submit(m, manual=True)
+        return self.submit(m, manual=True, project_id=project_id)
 
     def rerender(self, clip_id: int, edit: dict):
         self.store.update(clip_id, status="rendering", edit=edit, updated_at=time.time())
@@ -471,7 +485,8 @@ class App:
         ch = self.channels.get(m.login)
         if not ch:
             raise RuntimeError("стрим уже не пишется")
-        pid = getattr(ch, "project_id", None)
+        primary = getattr(ch, "project_id", None)
+        pid = (self.store.clip(clip_id) or {}).get("project_id") or primary
         cfg, ctx = self.cfg(pid), self.project_ctx(pid)
         pad = self.s.source_padding
         deadline = time.time() + 90
@@ -480,7 +495,7 @@ class App:
         segments = [x for x in ch.recorder.range(m.start - pad, m.end + 1) if x.path.exists()]
         if not segments or segments[-1].wall_end < m.start:
             raise RuntimeError("момент уже вытеснен из буфера (очередь рендера отстала)")
-        clip_dir = self.s.clips_dir / f"{m.login}_{int(m.start)}"
+        clip_dir = self.s.clips_dir / f"{m.login}_{int(m.start)}{'' if pid == primary else f'_p{pid}'}"
         t = {"detected": detected_at, "buffered": time.time()}
         src, src_wall, src_dur = await cut_source(segments, clip_dir)
         trim = (max(m.start - src_wall, 0.0), min(m.end - src_wall, src_dur))
