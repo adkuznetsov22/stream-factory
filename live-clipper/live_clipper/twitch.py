@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass
 
@@ -22,12 +23,16 @@ class LiveStream:
 
 
 async def gql(client: httpx.AsyncClient, query: str) -> dict:
-    r = await client.post(GQL_URL, headers={"Client-Id": CLIENT_ID}, json={"query": query}, timeout=15)
-    r.raise_for_status()
-    body = r.json()
-    if body.get("errors"):
-        raise RuntimeError(f"twitch gql error: {body['errors']}")
-    return body["data"]
+    for attempt in (0, 1):
+        r = await client.post(GQL_URL, headers={"Client-Id": CLIENT_ID}, json={"query": query}, timeout=15)
+        r.raise_for_status()
+        body = r.json()
+        if body.get("errors"):
+            if attempt == 0 and any("service error" in str(e.get("message", "")) for e in body["errors"]):
+                await asyncio.sleep(2)   # Twitch answers "service error" now and then, mostly under load: one more try
+                continue
+            raise RuntimeError(f"twitch gql error: {body['errors']}")
+        return body["data"]
 
 
 async def live_users(client: httpx.AsyncClient, logins: list[str]) -> list[LiveStream]:

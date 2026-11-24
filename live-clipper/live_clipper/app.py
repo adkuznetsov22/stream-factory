@@ -148,9 +148,15 @@ class App:
 
     def _recover_interrupted(self):
         """A restart kills the render queue: clips left in 'rendering' would hang forever. Built ones become ready, the rest expire."""
-        for c in self.store.rows("SELECT id, path FROM clips WHERE status IN ('rendering', 'detected')"):
+        for c in self.store.rows("SELECT id, path, source, reasons, score FROM clips WHERE status IN ('rendering', 'detected')"):
             if c["path"] and Path(c["path"]).exists():
                 self.store.update(c["id"], status="ready")
+                continue
+            slug = (c["reasons"] or {}).get("twitch_clip") if c["source"] == "twitch_clip" and isinstance(c["reasons"], dict) else None
+            vc = slug and self.store.row("SELECT login, title, duration, views FROM viewer_clips WHERE slug = ?", slug)
+            if vc:   # a ready-made viewer clip can simply be downloaded again
+                self.store.update(c["id"], status="detected")
+                self.enqueue(("ext", c["id"], {"slug": slug, "login": vc["login"], "title": vc["title"], "views": vc["views"], "duration": vc["duration"]}, time.time()), 1 - (c["score"] or 0) / 100)
             else:
                 self.store.update(c["id"], status="expired", error="сборку прервал перезапуск сервиса, момент потерян")
 

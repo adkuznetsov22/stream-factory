@@ -2164,3 +2164,53 @@ def test_clip_edges_silence_and_phrases():
 
 
 test_clip_edges_silence_and_phrases()
+
+
+def test_stale_posts_requeue_and_gql_retry():
+    import asyncio
+    import time
+    from live_clipper import twitch
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        pid = a.default_project_id
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A"}, project_id=pid)
+        f = Path(tmp) / "c.mp4"; f.write_bytes(b"v")
+        mk = lambda path, age: (lambda cid: (a.store.update(cid, status="ready", project_id=pid, path=path), a.store._update("publications", a.store.add_publication(cid, t), {"created_at": time.time() - age}))[1])(a.store.add("x", 0, 1, 5.0))
+        mk(str(Path(tmp) / "gone.mp4"), 60)
+        mk(str(f), 26 * 3600)
+        mk(str(f), 600)
+        a.publisher.expire_stale()
+        st = [p["status"] for p in a.store.rows("SELECT status FROM publications ORDER BY id")]
+        assert st == ["error", "error", "queued"], st
+        assert "удалён" in a.store.row("SELECT error FROM publications ORDER BY id LIMIT 1")["error"]
+        # a viewer clip interrupted by a restart is queued again instead of being lost
+        cid = a.store.add("streamer", 0, 1, 7.0)
+        a.store.update(cid, status="rendering", source="twitch_clip", reasons={"twitch_clip": "slugX", "views": 500})
+        a.store.execute("INSERT INTO viewer_clips (slug, login, title, created, duration, views, seen_at, views_at) VALUES ('slugX', 'streamer', 'клип', 1, 30, 500, 1, 1)")
+        live = a.store.add("live", 0, 1, 5.0)
+        a.store.update(live, status="rendering")
+        a._recover_interrupted()
+        assert a.store.clip(cid)["status"] == "detected" and a.queue.qsize() == 1 and a.store.clip(live)["status"] == "expired"
+        assert a.queue.get_nowait()[2][2]["slug"] == "slugX"
+        # Twitch "service error" is retried once
+        calls = []
+
+        class R:
+            def __init__(self, body): self.body = body
+            def raise_for_status(self): pass
+            def json(self): return self.body
+
+        class Cl:
+            async def post(self, *a, **k):
+                calls.append(1)
+                return R({"errors": [{"message": "service error"}]} if len(calls) == 1 else {"data": {"ok": 1}})
+        orig = asyncio.sleep
+        asyncio.sleep = lambda s: orig(0)
+        try:
+            assert asyncio.run(twitch.gql(Cl(), "{x}")) == {"ok": 1} and len(calls) == 2
+        finally:
+            asyncio.sleep = orig
+        print("ok: stale posts, requeue, gql retry")
+
+
+test_stale_posts_requeue_and_gql_retry()

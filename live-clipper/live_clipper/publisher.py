@@ -178,6 +178,15 @@ class Publisher:
                 who = f" «{bid}»" if bid else ""
                 self.app.monitor.alert(f"bridge:{bid}", f"Мост DeadSouls{who} не на связи, в очереди публикаций: {n}. Запущен ли мост и открыт ли DeadSouls на этом компьютере?")
 
+    def expire_stale(self):
+        """A queued post whose file is gone (storage period) or that has waited over a day will never go out: say so instead of hanging in the queue."""
+        now = time.time()
+        for p in self.store.rows("SELECT p.id, p.created_at, c.path FROM publications p JOIN clips c ON c.id = p.clip_id WHERE p.status = 'queued'"):
+            if not p["path"] or not Path(p["path"]).exists():
+                self.store.update_publication(p["id"], status="error", error="файл клипа уже удалён по сроку хранения, публикация невозможна")
+            elif now - p["created_at"] > 24 * 3600:
+                self.store.update_publication(p["id"], status="error", error="пробыла в очереди больше суток, клип устарел")
+
     @staticmethod
     def niche(t: dict) -> set[str]:
         """An account with a niche takes only clips of these streamers (comma separated nicks); empty = any."""
