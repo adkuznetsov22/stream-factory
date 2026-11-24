@@ -81,7 +81,10 @@ class Publisher:
             t["min_score"], time.time() - self.app.s.max_publish_age_min * 60, t.get("project_id"), t["id"],
             self.app.s.max_targets_per_clip, time.time() - self.app.s.clip_stagger_min * 60)
         ok = []
+        niche = self.niche(t)
         for r in rows:
+            if niche and r["login"].lower() not in niche:
+                continue
             d = policy.decide(t.get("policy"), r)
             if d["action"] == "allow":
                 ok.append({**r, "rank": d["rank"]})
@@ -175,11 +178,16 @@ class Publisher:
                 who = f" «{bid}»" if bid else ""
                 self.app.monitor.alert(f"bridge:{bid}", f"Мост DeadSouls{who} не на связи, в очереди публикаций: {n}. Запущен ли мост и открыт ли DeadSouls на этом компьютере?")
 
+    @staticmethod
+    def niche(t: dict) -> set[str]:
+        """An account with a niche takes only clips of these streamers (comma separated nicks); empty = any."""
+        return {x.strip().lower() for x in re.split(r"[,\s]+", t.get("niche") or "") if x.strip()}
+
     def last_use(self, target_id: int) -> float:
         r = self.store.row("SELECT MAX(created_at) AS t FROM publications WHERE target_id = ? AND status != 'deleted'", target_id)
         return (r or {}).get("t") or 0.0
 
-    def carousel_pick(self, project_id, n: int = 1, exclude=(), clip_id: int | None = None) -> list[int]:
+    def carousel_pick(self, project_id, n: int = 1, exclude=(), clip_id: int | None = None, login: str | None = None) -> list[int]:
         """The next accounts in the round: the one that posted longest ago goes first, one video per account, then the next.
         Accounts that cannot take a post now (paused, limit reached, quiet hours, off) are skipped."""
         busy_states = {"off", "account", "paused", "quiet", "limit"}
@@ -192,9 +200,12 @@ class Publisher:
             state = self.plan(t)["state"]
             if state in busy_states:
                 continue
-            rows.append((state == "interval", self.last_use(t["id"]), t["id"]))
+            niche = self.niche(t)
+            if niche and login and login.lower() not in niche:
+                continue
+            rows.append((state == "interval", not (niche and login), self.last_use(t["id"]), t["id"]))
         rows.sort()
-        return [r[2] for r in rows[:max(n, 0)]]
+        return [r[3] for r in rows[:max(n, 0)]]
 
     def bridge_next(self, owned: set | None = None) -> dict | None:
         """Next post for the local DeadSouls bridge: one account, one clip. A clip may go to up to max_targets_per_clip accounts, clip_stagger_min apart."""

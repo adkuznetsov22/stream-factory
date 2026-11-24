@@ -2096,3 +2096,51 @@ def test_carousel_and_minimal_tags():
 
 
 test_carousel_and_minimal_tags()
+
+
+def test_compilation_niche_and_length_experiment():
+    import time
+    from live_clipper import compilation, judge as judge_mod, profiles
+    rows = [{"id": i, "login": l, "score": 5.0, "judge": {"virality": v}} for i, (l, v) in enumerate((("a", 50), ("a", 70), ("a", 90), ("b", 60), ("c", 40), ("d", 80)))]
+    chosen = compilation.pick(rows, 4)
+    assert [r["id"] for r in chosen] == [1, 3, 5, 2][::-1] or [r["login"] for r in chosen].count("a") <= 2, chosen
+    assert [r["judge"]["virality"] for r in chosen] == sorted(r["judge"]["virality"] for r in chosen), "weakest first, the best comes last"
+    fg = compilation.filtergraph([30.0, 10.0, 25.0], "/f.ttf")
+    assert "concat=n=3:v=1:a=1[v][a]" in fg and "text='#3'" in fg and "text='#1'" in fg and "trim=start=12.00:duration=18.00" in fg and "trim=start=0.00:duration=10.00" in fg, fg
+    # the length experiment reaches the judge's prompt
+    ctx = profiles.context(None)
+    assert "ДЛИНА (эксперимент)" not in judge_mod.build_prompt(6, 40.0, "N", "s", [], "р", [], ctx)
+    assert "ДЛИНА (эксперимент)" in judge_mod.build_prompt(6, 40.0, "N", "s", [], "р", [], {**ctx, "short": True})
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        pid = a.default_project_id
+        assert c.post(f"/api/projects/{pid}/compilation", json={"n": 5}).status_code == 400, "fewer than three ready clips"
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
+        for i in range(4):
+            cid = a.store.add(f"s{i}", 0, 1, 5.0)
+            a.store.update(cid, status="ready", project_id=pid, path=str(d / "clip.mp4"), judge={"virality": 50 + i})
+        built = {}
+
+        async def fake_build(app, project_id, n, hours, clip_id=None):
+            built.update(project=project_id, n=n, clip=clip_id)
+        compilation_real, compilation.build = compilation.build, fake_build
+        try:
+            r = c.post(f"/api/projects/{pid}/compilation", json={"n": 5, "hours": 24})
+            assert r.status_code == 200 and r.json()["clip_id"], r.text
+            time.sleep(0.3)
+            assert built == {"project": pid, "n": 5, "clip": r.json()["clip_id"]}, built
+        finally:
+            compilation.build = compilation_real
+        # niche: an account with a niche takes only its streamers' clips
+        t1 = a.store.add_target(kind="tiktok_bridge", name="niche", config={"account_id": "N"}, project_id=pid)
+        t2 = a.store.add_target(kind="tiktok_bridge", name="any", config={"account_id": "G"}, project_id=pid)
+        for tid in (t1, t2):
+            a.store.update_target(tid, enabled=1, check_ok=1, mode="manual")
+        a.store.update_target(t1, niche="Strogo, bysl4m")
+        assert a.publisher.carousel_pick(pid, 2, login="other") == [t2], "a niche account is skipped for foreign streamers"
+        assert a.publisher.carousel_pick(pid, 2, login="strogo")[0] == t1, "and preferred for its own"
+        print("ok: compilation, niche, length experiment")
+
+
+test_compilation_niche_and_length_experiment()

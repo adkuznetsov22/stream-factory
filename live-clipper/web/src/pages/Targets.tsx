@@ -25,7 +25,7 @@ function TargetCard({ t, fields, meta, onChange, defaultOpen = true }: { t: any;
   const [res, setRes] = useState<{ ok: boolean; message: string } | null>(t.check_message ? { ok: !!t.check_ok, message: t.check_message } : null);
   const { busy, run } = useAction();
   const body = () => ({ name: f.name, mode: f.mode, daily_limit: +f.daily_limit, min_score: +f.min_score, min_interval_min: +f.min_interval_min,
-    caption: f.caption || null, quiet_from: f.quiet_from ?? null, quiet_to: f.quiet_to ?? null, config: f.config, policy: f.policy });
+    caption: f.caption || null, quiet_from: f.quiet_from ?? null, quiet_to: f.quiet_to ?? null, niche: f.niche || null, config: f.config, policy: f.policy });
   const save = (extra: any = {}) => run("save", () => api(`/api/targets/${t.id}`, { method: "PUT", body: { ...body(), ...extra } }), "Сохранено").then((r) => r && onChange());
   const check = (kind: "check" | "test") => run(kind, async () => { await api(`/api/targets/${t.id}`, { method: "PUT", body: body() }); return api<any>(`/api/targets/${t.id}/${kind}`, { body: {} }); }).then((r) => { if (r) { setRes(r); onChange(); } });
   const quiet = f.quiet_from != null && f.quiet_to != null && f.quiet_from !== f.quiet_to;
@@ -60,6 +60,8 @@ function TargetCard({ t, fields, meta, onChange, defaultOpen = true }: { t: any;
           <Field label="Постов в сутки"><Input type="number" value={f.daily_limit} onChange={(e) => setF({ ...f, daily_limit: e.target.value })} /></Field>
           <Field label="Пауза, мин"><Input type="number" value={f.min_interval_min} onChange={(e) => setF({ ...f, min_interval_min: e.target.value })} /></Field>
         </div>
+        <Field label="Ниша аккаунта" hint="Ники стримеров через запятую. Аккаунт берёт только их клипы (и в карусели, и в авто). Пусто: любые клипы проекта. Аккаунты с одной темой растут лучше.">
+          <Input value={f.niche ?? ""} placeholder="strogo, bysl4m" onChange={(e) => setF({ ...f, niche: e.target.value })} /></Field>
         <Field label="Тихие часы (по Москве)" hint="В это время посты не выходят, клипы копятся.">
           <div className="flex items-center gap-2"><Toggle checked={quiet} onChange={(v) => setF({ ...f, quiet_from: v ? 2 : null, quiet_to: v ? 8 : null })} />
             {quiet && <><Select className="w-24" value={f.quiet_from} onChange={(e) => setF({ ...f, quiet_from: +e.target.value })}>{hours.map((h) => <option key={h} value={h}>с {h}:00</option>)}</Select>

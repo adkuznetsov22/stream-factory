@@ -56,7 +56,7 @@ COLUMNS = {
               "version": "INTEGER DEFAULT 1", "updated_at": "REAL", "stream_title": "TEXT",
               "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL", "project_id": "INTEGER",
               "trace": "TEXT", "human": "TEXT", "human_note": "TEXT", "review_path": "TEXT"},
-    "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
+    "targets": {"niche": "TEXT", "quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0",
                 "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT", "lang": "TEXT DEFAULT 'ru'"},

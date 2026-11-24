@@ -75,7 +75,8 @@ def load(store, days: int, project: int = 0, until: float | None = None) -> list
         dur = (edit.get("trim_end", 0) - edit.get("trim_start", 0)) or r["src_duration"]
         tcfg = cfg.get(r["target_id"], {})
         out.append({**r, "curve": curve, "latest": latest, "age_h": (now - t0) / 3600, "h": {h: views_at(curve, t0, h) for h in HORIZONS},
-                    "virality": judge.get("virality"), "hook": judge.get("hook"), "dur": dur,
+                    "virality": judge.get("virality"), "hook": judge.get("hook"), "dur": dur, "hook_type": judge.get("hook_type") or "не определён",
+                    "ab": {"short": "короткая (12–20 с)", "long": "обычная"}.get(edit.get("ab"), "не в эксперименте"),
                     "theme": top_theme[0] if top_theme and (top_theme[1] or 0) >= 0.5 else "без выраженной темы",
                     "handle": str(tcfg.get("handle") or r["account"]).replace("TikTok ", "")})
     return out
@@ -129,6 +130,8 @@ def build(store, days: int = 14, project: int = 0, goal: int = HIT) -> dict:
         "weekday": dimension(posts, lambda p: WEEKDAYS[time.gmtime((p["t0"] or 0) + MSK).tm_wday], metric, "день недели", baseline),
         "hook": dimension(posts, lambda p: _bucket(p["hook"], [(4, "хук до 4"), (6, "хук 4–5"), (8, "хук 6–7"), (11, "хук 8+")]), metric, "хук", baseline),
         "virality": dimension(posts, lambda p: _bucket(p["virality"], [(30, "до 30"), (40, "30–40"), (50, "40–50"), (60, "50–60"), (101, "от 60")]), metric, "оценка судьи", baseline),
+        "hook_type": dimension(posts, lambda p: p["hook_type"], metric, "тип хука", baseline),
+        "ab": dimension([p for p in posts if p["ab"] != "не в эксперименте"], lambda p: p["ab"], metric, "эксперимент длины", baseline),
         "duration": dimension(posts, lambda p: _bucket(p["dur"], [(20, "до 20 с"), (30, "20–30 с"), (40, "30–40 с"), (999, "от 40 с")]), metric, "длительность", baseline),
     }
     if not project:

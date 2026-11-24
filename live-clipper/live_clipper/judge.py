@@ -26,7 +26,7 @@ PROMPT = """Ты — редактор вирусных Shorts/Reels/Клипов
 
 Чат в момент пика (выборка):
 {chat}
-{video_log}
+{video_log}{length_hint}
 Что в этом проекте считается сильным моментом: {moments}.{glossary}{judge_notes}{knowledge}{examples}
 Оцени строго и честно. Большинство кандидатов — проходные (виральность 20–50). 80+ только если момент реально
 могли бы переслать друзьям: есть завязка и развязка, понятно без контекста стрима, сильная реакция или неожиданность.
@@ -42,6 +42,7 @@ banners — области с рекламой букмекеров, казин�
  "themes": {{{themes}}},
  "trim": {{"start": секунда_начала, "end": секунда_конца}},  // обрезай только лишнюю тишину или пустой разговор в начале и конце; итоговая длина 20–45 секунд: сильный пик режь до 25–35, начинай за 1–2 секунды до сути, лишний разгон убирай; короче 15 нельзя
  "hook_at": секунда от начала фрагмента, где самое яркое действие или фраза (из неё сделают заставку первых секунд), число,
+ "hook_type": "question" (открытый вопрос) | "stakes" (высокие ставки, решающий момент) | "surprise" (неожиданность) | "reaction" (эмоция) | "fail" (фейл) | "joke" (шутка, мем) | "other",
  "overlay": "текст-хук на видео до 40 символов, без кавычек: грамотная законченная фраза по-русски (не обрывок речи), без мата и сексуальных слов",{context_field}
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
  "alt_titles": ["другой заголовок до 80 символов с иным углом (вопрос или недосказанность)", "третий вариант с иным углом (эмоция или цифра)"],
@@ -90,6 +91,7 @@ def _json(text: str) -> dict:
 def build_prompt(n_frames: int, seconds: float, name: str, stream_title: str, viewer_titles: list[str], speech: str, chat: list[str], ctx: dict, video_log: str = "") -> str:
     return PROMPT.format(
         video_log=video_log,
+        length_hint=("\n\nДЛИНА (эксперимент): сделай клип максимально плотным: от начала сути до развязки 12–20 секунд, режь всё лишнее; это важнее правила про 20–45 секунд." if ctx.get("short") else ""),
         examples=(f"\n\nЗаголовки, которые лучше всего зашли именно в этом проекте (по реальным просмотрам; ориентир по стилю, не копируй дословно): " + "; ".join(f"«{x}»" for x in ctx["examples"]) + "\n") if ctx.get("examples") else "",
         n=n_frames, step=seconds / max(n_frames, 1), name=name, stream_title=stream_title or "",
         viewer=f"\nЗрители уже нарезали этот момент на Twitch: {'; '.join(viewer_titles)}" if viewer_titles else "",
@@ -130,13 +132,14 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     trim = out.get("trim") or {}
     try:
         a, b = float(trim.get("start", 0)), float(trim.get("end", t1 - t0))
-        out["trim"] = {"start": max(0.0, a), "end": min(t1 - t0, b)} if b - a >= 15 else None
+        out["trim"] = {"start": max(0.0, a), "end": min(t1 - t0, b)} if b - a >= (10 if ctx.get("short") else 15) else None
     except (TypeError, ValueError):
         out["trim"] = None
     try:
         out["hook_at"] = max(0.0, min(float(out["hook_at"]), t1 - t0)) if out.get("hook_at") is not None else None
     except (TypeError, ValueError):
         out["hook_at"] = None
+    out["hook_type"] = out.get("hook_type") if out.get("hook_type") in ("question", "stakes", "surprise", "reaction", "fail", "joke") else "other"
     out["banners"] = _boxes(out.get("banners"))
     out["context"] = re.sub(r"[^\w\s.,:·+%№/-]", "", str(out.get("context") or "")).strip()[:40]
     alts = out.get("alt_titles")

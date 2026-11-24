@@ -130,7 +130,7 @@ function Detail({ id, targets, onChanged, onNext, focus }: { id: number; targets
   const { busy, run } = useAction(); const [hd, setHd] = useState(false); const [scheduleAt, setScheduleAt] = useState("");
   const [tab, setTab] = useState<"post" | "edit" | "why" | "trace">("post");
   const [nextAcc, setNextAcc] = useState<string | null>(null); const [showSchedule, setShowSchedule] = useState(false);
-  useEffect(() => { if (c?.project_id == null) return; api<{ next: { name: string } | null }>(`/api/carousel/next?project=${c.project_id}`).then((r) => setNextAcc(r.next?.name.replace(/^TikTok\s+/, "") ?? null)).catch(() => setNextAcc(null)); }, [c?.project_id, c?.publications?.length]);
+  useEffect(() => { if (c?.project_id == null) return; api<{ next: { name: string } | null }>(`/api/carousel/next?project=${c.project_id}&login=${c.login}`).then((r) => setNextAcc(r.next?.name.replace(/^TikTok\s+/, "") ?? null)).catch(() => setNextAcc(null)); }, [c?.project_id, c?.login, c?.publications?.length]);
   const [meta, setMeta] = useState({ title: "", description: "" });
   const [edit, setEdit] = useState<any>(null);
   const [subs, setSubs] = useState<{ start: number; end: number; text: string }[]>([]);
@@ -296,6 +296,9 @@ export default function Clips() {
         {v && list.data?.counts[v] ? <span className="ml-1.5 text-muted">{list.data.counts[v]}</span> : null}</button>)}</div>
       <div className="relative"><Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted" />
         <Input className="h-8 w-48 pl-7 text-xs" placeholder="поиск по заголовку, речи" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      {getProject() !== 0 && <button title="Собрать видео «Топ-5 моментов» из лучших клипов за сутки: формат списка набирает больше просмотров"
+        className="h-8 rounded-lg border border-line px-3 text-xs font-medium text-muted hover:text-fg"
+        onClick={async () => { try { await api(`/api/projects/${getProject()}/compilation`, { body: { n: 5, hours: 24 } }); toast("Подборка собирается, через 1–2 минуты появится в «Ждут решения»"); setTimeout(() => list.reload(), 90000); } catch (e) { toast((e as Error).message, "err"); } }}>Собрать Топ-5</button>}
       <button onClick={() => setFocus(!focus)} title="Только карточка клипа, без списка: листайте клавишами J и K"
         className={cx("h-8 rounded-lg border px-3 text-xs font-medium", focus ? "border-accent/60 bg-accent/10 text-accent" : "border-line text-muted hover:text-fg")}>быстрый режим</button>
       <button onClick={() => setClean(!clean)} title="Оценены ИИ-судьёй, без явных рисков (18+, реклама, мат, политика и т.п.)"

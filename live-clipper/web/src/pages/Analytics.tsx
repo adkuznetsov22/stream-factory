@@ -15,7 +15,7 @@ type A = {
   top: PostRow[]; bottom: PostRow[]; judge: { correlation: number | null; n: number };
   source: { provider: string; connected: boolean; last: { at: number | null; ok: boolean | null; message: string } };
 };
-const DIMS: [string, string][] = [["streamer", "Стример"], ["theme", "Тема"], ["hour", "Время"], ["weekday", "День недели"], ["hook", "Хук"], ["virality", "Оценка судьи"], ["duration", "Длительность"], ["variant", "Заголовок"], ["account", "Аккаунт"], ["project", "Проект"]];
+const DIMS: [string, string][] = [["streamer", "Стример"], ["theme", "Тема"], ["hour", "Время"], ["weekday", "День недели"], ["hook", "Хук"], ["virality", "Оценка судьи"], ["duration", "Длительность"], ["ab", "Эксперимент длины"], ["hook_type", "Тип хука"], ["variant", "Заголовок"], ["account", "Аккаунт"], ["project", "Проект"]];
 
 function Chart({ rows }: { rows: { day: string; posts: number; views: number }[] }) {
   const max = Math.max(...rows.map((r) => r.views), 1);

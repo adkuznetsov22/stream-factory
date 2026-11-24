@@ -1,5 +1,6 @@
 """Admin panel API: served by uvicorn inside the same event loop as the pipeline."""
 import asyncio
+import logging
 import re
 import hashlib
 import hmac
@@ -18,11 +19,13 @@ from .accounts import AUTONOMY
 from .auth import ROLES, SESSION_DAYS, hash_password, make_token, parse_token, verify_password
 from .config import EDITABLE, SECRET_FIELDS
 from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
-from . import analytics
+from . import analytics, compilation
 from .render import LAYOUTS
 from .store import COST_SQL
 from .titles import make_meta
 from .twitch import category_streams
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .app import App
@@ -741,7 +744,7 @@ def create_api(app: "App") -> FastAPI:
         if not c["path"]:
             raise HTTPException(400, "файл клипа уже удалён")
         if carousel > 0:
-            picked = app.publisher.carousel_pick(c.get("project_id"), min(carousel, 20), exclude=set(target_ids), clip_id=clip_id)
+            picked = app.publisher.carousel_pick(c.get("project_id"), min(carousel, 20), exclude=set(target_ids), clip_id=clip_id, login=c["login"])
             if not picked and not target_ids:
                 raise HTTPException(400, "нет подходящих аккаунтов: все на паузе, исчерпали лимит или в тихих часах")
             target_ids = [*target_ids, *picked]
@@ -798,7 +801,7 @@ def create_api(app: "App") -> FastAPI:
                     continue
                 ids = [int(t) for t in body.get("target_ids") or []]
                 if int(body.get("carousel") or 0) > 0:
-                    ids += app.publisher.carousel_pick(c.get("project_id"), min(int(body["carousel"]), 20), exclude=set(ids), clip_id=cid)
+                    ids += app.publisher.carousel_pick(c.get("project_id"), min(int(body["carousel"]), 20), exclude=set(ids), clip_id=cid, login=c["login"])
                 for tid in ids:
                     store.add_trace(cid, "moderation", f"Отправлен на публикацию: {(store.target(tid) or {}).get('name', tid)}", "queue", target=tid)
                     store.add_publication(cid, tid)
@@ -870,10 +873,30 @@ def create_api(app: "App") -> FastAPI:
                 "min_score": app.s.scan_min_score, "usd_today": round(app.scan_usd[0], 2) if app.scan_usd[1] == time.strftime("%Y-%m-%d", time.gmtime()) else 0.0,
                 "found_today": store.row("SELECT COUNT(*) AS n FROM clips WHERE source = 'scan' AND created_at > ?", time.time() - 86400)["n"]}
 
+    @api.post("/api/projects/{project_id}/compilation")
+    async def make_compilation(project_id: int, body: dict = Body(default={})):
+        """A 'Top N moments' video from the day's best clips; it is built in the background and appears among the clips awaiting a decision."""
+        if not store.project(project_id):
+            raise HTTPException(404, "проект не найден")
+        n, hours = max(3, min(int(body.get("n") or 5), 8)), max(2.0, min(float(body.get("hours") or 24), 72.0))
+        rows = store.rows("SELECT COUNT(*) AS n FROM clips WHERE project_id = ? AND status IN ('ready', 'published') AND path IS NOT NULL AND created_at > ?", project_id, time.time() - hours * 3600)
+        if rows[0]["n"] < 3:
+            raise HTTPException(400, f"для подборки нужно хотя бы 3 готовых клипа за {hours:.0f} ч, сейчас {rows[0]['n']}")
+        cid = store.add("compilation", time.time() - 60, time.time(), 0.0)
+        store.update(cid, status="rendering", source="compilation", project_id=project_id)
+
+        async def go():
+            try:
+                await compilation.build(app, project_id, n, hours, clip_id=cid)
+            except Exception:
+                log.warning("подборка не собралась", exc_info=True)
+        asyncio.create_task(go())
+        return {"clip_id": cid}
+
     @api.get("/api/carousel/next")
-    def carousel_next(project: int = 0):
+    def carousel_next(project: int = 0, login: str = ""):
         """Which account the carousel would take next for this project (shown on the publish button)."""
-        ids = app.publisher.carousel_pick(project or None, 1)
+        ids = app.publisher.carousel_pick(project or None, 1, login=login or None)
         t = store.target(ids[0]) if ids else None
         return {"next": {"id": t["id"], "name": t["name"]} if t else None}
 
@@ -1488,7 +1511,7 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
 
     def target_fields(body: dict, old: dict | None = None) -> dict:
         out = {k: body[k] for k in ("name", "mode", "daily_limit", "min_score", "min_interval_min", "caption",
-                                    "quiet_from", "quiet_to") if k in body}
+                                    "quiet_from", "quiet_to", "niche") if k in body}
         if "policy" in body:
             out["policy"] = policy.normalize(body["policy"])
         if "enabled" in body:

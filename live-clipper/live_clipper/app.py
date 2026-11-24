@@ -623,7 +623,9 @@ class App:
             meta = {k: clean(v) for k, v in fallback(st.display_name, transcript, ctx["topic"]).items()}
         else:
             meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
-        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "",
+        short = bool(cfg.short_ab and clip_id % 2 == 1)
+        ctx = {**ctx, "short": short}
+        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "", **({"ab": "short" if short else "long"} if cfg.short_ab else {}),
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]
