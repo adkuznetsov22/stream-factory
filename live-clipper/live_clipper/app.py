@@ -1,5 +1,6 @@
 import asyncio
 import json
+import random
 import re
 import logging
 import secrets
@@ -104,6 +105,7 @@ class App:
         self.queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
         self._seq = 0
         self.render_sem = asyncio.Semaphore(max(1, s.render_parallel))
+        self.review_sem = asyncio.Semaphore(2)
         self.rendering: set[int] = set()
         s.data_dir.mkdir(parents=True, exist_ok=True)
         self.secret = load_secret(s.data_dir, s.secret_key)
@@ -365,6 +367,8 @@ class App:
             self.store.update(clip_id, reasons=reasons, stream_title=ch.stream.title if ch else None, project_id=pid)
             if not manual:
                 self._dedup(clip_id, m)
+            self.store.add_trace(clip_id, "detect", "Момент обнаружен", None, source="manual" if manual else source, score=m.score, project=pid,
+                                 signals={k: v for k, v in m.reasons.items() if k != "chat_sample"}, chat_messages=len(m.chat), viewers=ch.stream.viewers if ch else None)
             self.enqueue(("new", clip_id, m, time.time()), -1e9 if manual else -m.score)
             log.info("момент #%d %s балл=%.1f проект %s%s", clip_id, m.login, m.score, pid, " (вручную)" if manual else "")
             first = first or clip_id
@@ -382,6 +386,7 @@ class App:
         if not crit or not c:
             return
         reasons = {**(c["reasons"] or {}), "critic": {k: crit[k] for k in ("score", "issues", "overlay_ok", "overlay_fix")}}
+        self.store.add_trace(clip_id, "critic", "Критик посмотрел готовый ролик", None, score=crit["score"], issues=crit["issues"], overlay_fix=crit["overlay_fix"], note="советует, но не отсеивает")
         meta = {**(c["meta"] or {}), "cost_critic": crit["cost"]} if crit["cost"] else c["meta"]
         self.store.update(clip_id, reasons=reasons, meta=meta)
 
@@ -445,6 +450,7 @@ class App:
             _, _, (kind, clip_id, m, queued_at) = await self.queue.get()
             if kind == "new" and time.time() - queued_at > self.s.max_render_queue_sec:
                 self.store.update(clip_id, status="expired", error="момент устарел в очереди рендера, клип не собирался")
+                self.store.add_trace(clip_id, "queue", "Момент устарел в очереди", "reject", waited_s=round(time.time() - queued_at), limit_s=self.s.max_render_queue_sec)
                 log.info("клип #%d пропущен: ждал рендер %.0f с", clip_id, time.time() - queued_at)
                 continue
             if kind == "en":
@@ -452,9 +458,20 @@ class App:
                 continue
             row = self.store.clip(clip_id)
             floor = self.cfg(row["project_id"] if row else None).process_min_score
+            shadow = False
             if kind == "new" and row and not row["manual"] and (row["source"] or "detector") == "detector" and row["score"] < floor:
-                self.store.update(clip_id, status="expired", error=f"слабый сигнал детектора: {row['score']:.1f} ниже {floor:.1f}")
-                continue
+                msg = f"слабый сигнал детектора: {row['score']:.1f} ниже {floor:.1f}"
+                if self.s.shadow_rate > 0 and random.random() < self.s.shadow_rate and not self.over_ai_budget(row["project_id"]):
+                    shadow = True
+                    self.store.update(clip_id, reasons={**(row["reasons"] or {}), "shadow": True})
+                    self.store.add_trace(clip_id, "gate", "Детектор отсёк момент, но он взят в контрольную проверку", "shadow", score=row["score"], floor=floor,
+                                         note="судья оценит его, чтобы понять, не теряем ли мы хорошие моменты; ролик собираться не будет")
+                else:
+                    self.store.update(clip_id, status="expired", error=msg)
+                    self.store.add_trace(clip_id, "gate", "Слабый сигнал детектора", "reject", score=row["score"], floor=floor,
+                                         note="чат и звук не дотянули до порога; судья этот момент не оценивал")
+                    asyncio.create_task(self._review_only(clip_id, m))
+                    continue
             self.rendering.add(clip_id)
             self.store.update(clip_id, status="rendering")
             try:
@@ -502,13 +519,20 @@ class App:
         row = self.store.clip(clip_id)
         spans = await black_spans(src)
         notes: dict = {}
+        shadow = bool((row["reasons"] or {}).get("shadow"))
+        tr = lambda stage, title, verdict=None, **d: self.store.add_trace(clip_id, stage, title, verdict, **d)
+        tr("cut", "Фрагмент вырезан из записи", None, segments=len(segments), seconds=round(src_dur, 1), window=[round(trim[0], 1), round(trim[1], 1)],
+           black_seconds=round(black_total(spans, *trim), 1))
         if black_total(spans, *trim) > 0.2:
             win = clean_window(spans, trim[0], trim[1], self.s.min_clean_seconds)
             if win:
                 notes["black_trimmed"] = f"в записи чёрный экран ({black_total(spans, *trim):.0f} с), клип сдвинут в чистую часть"
+                tr("black", "В записи чёрный экран, окно сдвинуто в чистую часть", "adjust", was=[round(trim[0], 1), round(trim[1], 1)], now=[round(win[0], 1), round(win[1], 1)])
                 trim = win
             elif not row["manual"]:
                 self.store.update(clip_id, status="expired", error=f"в записи чёрный экран ({black_total(spans, *trim):.0f} с: реклама или сбой стрима), чистого куска короче {self.s.min_clean_seconds:.0f} с")
+                tr("black", "Чёрный экран без чистого куска", "reject", black_seconds=round(black_total(spans, *trim), 1), need_clean_s=self.s.min_clean_seconds)
+                await self._review_preview(clip_id, src, trim, clip_dir)
                 return
             else:
                 notes["black_kept"] = "в записи есть чёрный экран, но клип ручной: оставлен как есть"
@@ -520,9 +544,12 @@ class App:
         lines, sub_cost = await correct_lines(self.http, self.s, lines, st0.title, ctx["topic"], ctx["glossary"])
         transcript = " ".join(ln["text"] for ln in lines)
         t["transcribed"] = time.time()
+        tr("speech", "Речь распознана", None, words=len(transcript.split()), model=self.s.whisper_model, excerpt=transcript[:260], correction_cost=sub_cost or 0)
         if (self.s.subtitles and not row["manual"] and (row["source"] or "detector") != "crowd"
                 and len(transcript.split()) < cfg.min_speech_words):
             self.store.update(clip_id, status="expired", error=f"почти без речи ({len(transcript.split())} слов): не интересно без комментариев")
+            tr("speech", "Почти без речи", "reject", words=len(transcript.split()), need_words=cfg.min_speech_words)
+            await self._review_preview(clip_id, src, trim, clip_dir)
             return
         st = ch.stream
         meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
@@ -547,6 +574,11 @@ class App:
         verdict = await judge_task if judge_task else None
         t["judged"] = time.time()
         if verdict:
+            tr("judge", "Судья оценил фрагмент", None, **{k: verdict.get(k) for k in ("model", "cost", "virality", "hook", "payoff", "standalone", "themes", "pros", "cons", "why", "hook_at", "trim", "title", "overlay")},
+               safety={c: i.get("level") for c, i in (verdict.get("safety") or {}).items() if (i or {}).get("level")})
+        else:
+            tr("judge", "Судья не вызывался" if no_judge else "Судья не ответил", "skip", reason="дневной лимит ИИ проекта" if no_judge else "ошибка запроса к ИИ")
+        if verdict:
             safety = merge_safety(safety, verdict)
             meta = {**meta, **{k: verdict[k] for k in ("overlay", "title", "description") if verdict.get(k)}}
             if verdict.get("alt_titles"):
@@ -568,16 +600,32 @@ class App:
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
         skip = None if row["manual"] else self.skip_reason(verdict, cfg)
+        tr("decision", "Решение по оценке судьи", "reject" if skip else "pass", rule=skip or ("ручной клип: пороги не применяются" if row["manual"] else "пороги пройдены"),
+           virality=(verdict or {}).get("virality"), need_virality=cfg.auto_skip_virality, hook=(verdict or {}).get("hook"), need_hook=cfg.min_hook)
+        if shadow:
+            v, h = (verdict or {}).get("virality"), (verdict or {}).get("hook")
+            self.store.update(clip_id, status="expired", title=meta["title"], meta=meta, transcript=transcript, updated_at=time.time(),
+                              error=f"контрольная проверка: детектор отсёк момент, а судья оценил виральность {v} и хук {h}: " + ("прошёл бы пороги" if verdict and not skip else ("не прошёл бы (" + skip + ")" if skip else "судья не ответил")),
+                              reasons={**(self.store.clip(clip_id)["reasons"] or {}), "shadow_would_pass": bool(verdict and not skip)})
+            tr("outcome", "Контрольная проверка завершена", "shadow", would_pass=bool(verdict and not skip))
+            await self._review_preview(clip_id, src, trim, clip_dir)
+            return
         if skip:
             self.store.update(clip_id, status="expired", error=skip, title=meta["title"], meta=meta, transcript=transcript, updated_at=time.time())
+            tr("outcome", "Клип отсеян", "reject", reason=skip)
+            await self._review_preview(clip_id, src, trim, clip_dir)
             return
+        t_render = time.time()
         async with self.render_sem:
             video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
         t["rendered"] = time.time()
+        tr("render", "Видео собрано", None, seconds=round(time.time() - t_render, 1), layout=edit.get("layout") or self.profile(m.login).get("layout") or cfg.layout,
+           cold_open=bool(edit.get("teaser")), muted_words=len(edit["mute"]), subtitle_lines=len(lines), blurred_banners=len(edit.get("blur") or []))
         final_black = black_total(await black_spans(video))
         if final_black > self.s.max_black_seconds:
             if not row["manual"]:
                 self.store.update(clip_id, status="expired", error=f"в готовом ролике остались чёрные кадры ({final_black:.1f} с)", reasons={**(self.store.clip(clip_id)["reasons"] or {}), **notes})
+                tr("check", "В готовом ролике остались чёрные кадры", "reject", black_seconds=round(final_black, 1), limit_s=self.s.max_black_seconds)
                 return
             notes["black_final"] = f"в ролике есть чёрные кадры ({final_black:.1f} с)"
         t["checked"] = time.time()
@@ -611,8 +659,38 @@ class App:
             status, note = "expired", f"слабый клип: оценка судьи {virality:.0f} ниже порога {cfg.auto_skip_virality:.0f}"
         self.store.update(clip_id, status=status, title=meta["title"], meta=meta, transcript=transcript,
                           path=str(video), timings=timings, reasons=reasons, updated_at=time.time(), error=note)
+        tr("outcome", "Клип готов к решению" if status == "ready" else "Клип отсеян", "pass" if status == "ready" else "reject", ready_after_s=timings["ready"], reason=note)
         log.info("клип #%d %s готов через %.0f с после момента", clip_id, m.login, timings["ready"])
         asyncio.create_task(self._source_preview(clip_dir))
+
+    async def _review_preview(self, clip_id: int, src: Path, trim: tuple, clip_dir: Path):
+        """A light 360p copy of the candidate window, so that a rejected moment can still be watched and the scoring checked."""
+        if not self.s.review_previews:
+            return
+        try:
+            from .render import run_ffmpeg
+            async with self.review_sem:
+                await run_ffmpeg(["-ss", f"{max(trim[0], 0):.2f}", "-t", f"{max(trim[1] - trim[0], 1):.2f}", "-i", src.name, "-vf", "scale=-2:360", "-c:v", "libx264",
+                                  "-preset", "ultrafast", "-crf", "30", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", "review.mp4"], clip_dir)
+            self.store.update(clip_id, review_path=str(clip_dir / "review.mp4"))
+        except Exception:
+            log.warning("превью отсеянного момента #%d не сделано", clip_id, exc_info=True)
+
+    async def _review_only(self, clip_id: int, m: Moment):
+        """A moment the detector rejected never gets cut; cut it now (the buffer still holds it) just for the review preview."""
+        ch = self.channels.get(m.login)
+        if not ch or not self.s.review_previews:
+            return
+        clip_dir = self.s.clips_dir / f"{m.login}_{int(m.start)}_r{clip_id}"
+        try:
+            segments = [x for x in ch.recorder.range(m.start - 2, m.end + 1) if x.path.exists()]
+            if not segments:
+                return
+            src, src_wall, src_dur = await cut_source(segments, clip_dir)
+            await self._review_preview(clip_id, src, (max(m.start - src_wall, 0.0), min(m.end - src_wall, src_dur)), clip_dir)
+            src.unlink(missing_ok=True)
+        except Exception:
+            log.warning("превью момента #%d не сделано", clip_id, exc_info=True)
 
     async def _source_preview(self, clip_dir: Path):
         try:
@@ -682,11 +760,12 @@ class App:
 
     def expire_review(self) -> int:
         """Clips nobody decided on within review_ttl_min go to 'expired' so the queue stays reviewable."""
-        cur = self.store.execute(
-            "UPDATE clips SET status = 'expired', error = ? WHERE status = 'ready' AND created_at < ? AND NOT EXISTS "
-            "(SELECT 1 FROM publications p WHERE p.clip_id = clips.id)",
-            f"клип был хорошим, но его не рассмотрели за {self.s.review_ttl_min:.0f} мин: срок ожидания решения истёк", time.time() - self.s.review_ttl_min * 60)
-        return cur.rowcount
+        old = self.store.rows("SELECT id FROM clips WHERE status = 'ready' AND created_at < ? AND NOT EXISTS "
+                              "(SELECT 1 FROM publications p WHERE p.clip_id = clips.id)", time.time() - self.s.review_ttl_min * 60)
+        for c in old:
+            self.store.update(c["id"], status="expired", error=f"клип был хорошим, но его не рассмотрели за {self.s.review_ttl_min:.0f} мин: срок ожидания решения истёк")
+            self.store.add_trace(c["id"], "outcome", "Срок ожидания решения истёк", "reject", ttl_min=self.s.review_ttl_min)
+        return len(old)
 
     def cleanup(self):
         now = time.time()
@@ -706,7 +785,12 @@ class App:
                 Path(c["src_path"]).unlink(missing_ok=True)
                 (Path(c["src_path"]).parent / "source.mp4").unlink(missing_ok=True)
                 self.store.update(c["id"], src_path=None)
+        review_cut = now - self.s.retention_review_hours * 3600
+        for c in self.store.rows("SELECT id, review_path FROM clips WHERE review_path IS NOT NULL AND created_at < ?", review_cut):
+            Path(c["review_path"]).unlink(missing_ok=True)
+            self.store.update(c["id"], review_path=None)
         referenced = {Path(r["path"]).parent.name for r in self.store.rows("SELECT path FROM clips WHERE path IS NOT NULL")}
+        referenced |= {Path(r["review_path"]).parent.name for r in self.store.rows("SELECT review_path FROM clips WHERE review_path IS NOT NULL")}
         if self.s.clips_dir.exists():
             for d in self.s.clips_dir.iterdir():
                 if d.name not in referenced and now - d.stat().st_mtime > max(self.s.retention_hours, 1) * 3600:

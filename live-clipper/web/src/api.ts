@@ -8,7 +8,7 @@ export const onUnauthorized = (fn: Listener) => { unauthorized.add(fn); return (
 let currentProject = Number(localStorage.getItem("lc_project") || 0);
 export const getProject = () => currentProject;
 export const setProject = (id: number) => { currentProject = id; localStorage.setItem("lc_project", String(id)); };
-const SCOPED = /^\/api\/(clips|targets|streamers|publications|accounts|stats\/insights|projects\/report)(\?|$)/;
+const SCOPED = /^\/api\/(clips|targets|streamers|publications|accounts|stats\/insights|projects\/report|scoring-audit)(\?|$)/;
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
@@ -79,6 +79,8 @@ export type Clip = {
   publications: Publication[]; streamer: { name: string; avatar: string | null };
   subs?: { start: number; end: number; text: string }[]; transcript?: string; stream_title?: string;
   posts?: Record<number, { title: string; caption: string }>;
+  trace?: { t: number; stage: string; title: string; verdict: string | null; detail: Record<string, any> | null }[];
+  has_review?: boolean; human?: string | null;
 };
 
 export function scopeStatus(s: Status | null, project: number): Status | null {

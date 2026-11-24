@@ -206,6 +206,7 @@ class Publisher:
             attempts = (self.store.row("SELECT attempts FROM publications WHERE id = ?", pub["id"])["attempts"] or 0) + 1
             self.store.update_publication(pub["id"], status="publishing", attempts=attempts, error=None)
             self._claimed[pub["clip_id"]] = (time.time(), pub["id"])
+            self.store.add_trace(pub["clip_id"], "publish", f"Отдан мосту: {t['name']}", None, attempt=attempts, scheduled=bool(self.store.row("SELECT scheduled_at FROM publications WHERE id = ?", pub["id"])["scheduled_at"]))
             variant, clip = self.pick_variant(pub["id"], clip, t.get("lang") or "ru")
             self.store.update_publication(pub["id"], variant=variant)
             post = self.post_for(t, clip)
@@ -244,14 +245,16 @@ class Publisher:
         elif ok:
             self.store.update_publication(pub_id, status="done", url=url, done_at=time.time(), error=None)
             self.store.update(pub["clip_id"], status="published")
+            self.store.add_trace(pub["clip_id"], "publish", "Опубликовано", "ok", target=pub["target_id"], url=url)
             self.note_outcome(pub["target_id"], True)
         else:
             self.store.update_publication(pub_id, status="error", error=(error or "ошибка моста")[:500], done_at=time.time())
+            self.store.add_trace(pub["clip_id"], "publish", "Публикация не удалась", "error", target=pub["target_id"], error=(error or "")[:300])
             self.note_outcome(pub["target_id"], False, error)
             self.app.monitor.alert(f"pub:{pub['target_id']}", f"Мост не опубликовал: {(error or '')[:300]}")
 
     async def loop(self):
-        for p in self.store.rows("SELECT id FROM publications WHERE status = 'publishing'"):
+        for p in self.store.rows("SELECT id FROM publications WHERE status = 'publishing' AND remote IS NULL"):
             self.store.update_publication(p["id"], status="error", error="прервано перезапуском")
         last_check = 0.0
         last_agent = time.time()

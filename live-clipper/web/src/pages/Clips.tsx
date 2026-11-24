@@ -61,10 +61,46 @@ function Trim({ c, value, onChange }: { c: Clip; value: [number, number]; onChan
   </div>;
 }
 
+
+const STAGE: Record<string, string> = { detect: "Детектор", queue: "Очередь", gate: "Фильтр детектора", cut: "Нарезка", black: "Чёрный экран", speech: "Речь", judge: "Судья", decision: "Решение",
+  render: "Сборка", check: "Проверка", critic: "Критик", outcome: "Итог", moderation: "Модерация", publish: "Публикация", human: "Ваша оценка" };
+const KEY: Record<string, string> = { source: "источник", score: "сигнал", project: "проект", signals: "сигналы", chat: "чат (z)", audio: "звук (z)", threshold: "порог всплеска", chat_msgs: "сообщений чата",
+  emotes: "эмоуты", chat_messages: "сообщений в выборке", viewers: "зрителей", floor: "порог детектора", note: "пояснение", waited_s: "ждал, с", limit_s: "лимит, с", segments: "сегментов", seconds: "секунд",
+  window: "окно, с", black_seconds: "чёрного, с", words: "слов", need_words: "нужно слов", model: "модель", excerpt: "речь", correction_cost: "правка субтитров, $", cost: "стоимость, $", rule: "правило",
+  virality: "виральность", need_virality: "порог виральности", hook: "хук", need_hook: "порог хука", layout: "раскладка", cold_open: "заставка с пиком", muted_words: "заглушено слов",
+  subtitle_lines: "строк субтитров", blurred_banners: "закрыто реклам", ready_after_s: "готов через, с", reason: "причина", attempt: "попытка", scheduled: "по времени", target: "площадка", url: "ссылка",
+  error: "ошибка", job: "задача DeadSouls", ttl_min: "срок решения, мин", would_pass: "прошёл бы", score_: "оценка", issues: "замечания", overlay_fix: "плашка лучше", was: "было", now: "стало", need_clean_s: "нужно чистых, с" };
+const VERDICT: Record<string, [string, Tone]> = { pass: ["прошёл", "ok"], ok: ["успех", "ok"], reject: ["отсев", "err"], error: ["ошибка", "err"], shadow: ["контроль", "warn"], adjust: ["поправлено", "warn"], skip: ["пропущено", "muted"], queue: ["в очереди", "info"], good: ["хороший", "ok"], bad: ["слабый", "err"] };
+const fmtVal = (v: any): string => v == null ? "" : Array.isArray(v) ? v.map(fmtVal).join(", ") : typeof v === "object" ? Object.entries(v).map(([k, x]) => `${KEY[k] ?? k}: ${fmtVal(x)}`).join(" · ") : typeof v === "boolean" ? (v ? "да" : "нет") : String(v);
+
+function Timeline({ c }: { c: Clip }) {
+  const items = c.trace ?? []; const t0 = items[0]?.t ?? 0;
+  if (!items.length) return <div className="mt-4 text-sm text-muted">Для этого клипа хронологии нет: она ведётся только у клипов, нарезанных после обновления.</div>;
+  return <ol className="mt-4 space-y-3">{items.map((e, i) => { const d = e.detail ?? {}; const v = e.verdict ? VERDICT[e.verdict] : null;
+    const skip = new Set(e.stage === "judge" ? ["virality", "hook", "payoff", "standalone", "pros", "cons", "why", "safety", "model", "cost", "title", "overlay", "themes", "trim", "hook_at"] : e.stage === "speech" ? ["excerpt"] : []);
+    return <li key={i} className="flex gap-3">
+      <div className="flex w-16 shrink-0 flex-col items-end text-[11px] text-muted"><span className="tabular-nums">+{Math.round(e.t - t0)} с</span><span className="font-medium uppercase tracking-wide">{STAGE[e.stage] ?? e.stage}</span></div>
+      <div className={cx("min-w-0 flex-1 border-l-2 pl-3", v?.[1] === "err" ? "border-err" : v?.[1] === "ok" ? "border-ok" : v?.[1] === "warn" ? "border-warn" : "border-line")}>
+        <div className="flex items-center gap-2 font-medium">{e.title}{v && <Badge tone={v[1]}>{v[0]}</Badge>}</div>
+        {e.stage === "judge" && <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap gap-2">{[["виральность", d.virality, 100], ["хук", d.hook, 10], ["развязка", d.payoff, 10], ["понятно без контекста", d.standalone, 10]].map(([l, x, m]: any) => x != null &&
+            <div key={l} className="rounded-lg bg-bg px-2.5 py-1.5"><div className="text-[11px] text-muted">{l}</div><div className="font-semibold tabular-nums">{x}<span className="text-xs font-normal text-muted"> / {m}</span></div></div>)}</div>
+          {d.why && <div className="rounded-lg bg-bg px-3 py-2 text-xs italic">«{d.why}»</div>}
+          {(d.pros ?? []).length > 0 && <ul className="space-y-0.5 text-xs text-ok">{d.pros.map((x: string, k: number) => <li key={k}>＋ {x}</li>)}</ul>}
+          {(d.cons ?? []).length > 0 && <ul className="space-y-0.5 text-xs text-err">{d.cons.map((x: string, k: number) => <li key={k}>− {x}</li>)}</ul>}
+          {d.safety && Object.keys(d.safety).length > 0 && <div className="text-xs text-warn">Безопасность: {fmtVal(d.safety)}</div>}
+          <div className="text-[11px] text-muted">{d.model} · ${d.cost ?? "?"}{d.hook_at != null ? ` · пик на ${d.hook_at} с` : ""}{d.trim ? ` · обрезка ${d.trim.start}–${d.trim.end} с` : ""}</div></div>}
+        {e.stage === "speech" && d.excerpt && <div className="mt-1 rounded-lg bg-bg px-3 py-2 text-xs">«{d.excerpt}»</div>}
+        {Object.entries(d).filter(([k, x]) => !skip.has(k) && x != null && x !== "" && !(Array.isArray(x) && !x.length)).length > 0 &&
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">{Object.entries(d).filter(([k, x]) => !skip.has(k) && x != null && x !== "" && !(Array.isArray(x) && !x.length))
+            .map(([k, x]) => <span key={k}>{KEY[k] ?? k}: <b className="font-medium text-fg">{fmtVal(x)}</b></span>)}</div>}
+      </div></li>; })}</ol>;
+}
+
 function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChanged: () => void }) {
   const { data: c, setData, reload } = useApi<Clip>(`/api/clips/${id}`);
   const { busy, run } = useAction(); const [hd, setHd] = useState(false); const [scheduleAt, setScheduleAt] = useState("");
-  const [tab, setTab] = useState<"post" | "edit" | "why">("post");
+  const [tab, setTab] = useState<"post" | "edit" | "why" | "trace">("post");
   const [meta, setMeta] = useState({ title: "", description: "" });
   const [edit, setEdit] = useState<any>(null);
   const [subs, setSubs] = useState<{ start: number; end: number; text: string }[]>([]);
@@ -109,7 +145,9 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
     {c.status === "error" && <div className="border-b border-err/30 bg-err/10 px-4 py-2 text-sm text-err">{c.error}</div>}
     <div className="grid gap-5 p-4 lg:grid-cols-[300px_1fr]">
       <div>
-        {c.has_file && !rendering ? <><video key={c.version + (hd ? "hd" : "lo")} poster={`/media/${c.id}/thumb.jpg?v=${c.version}`} src={`/media/${c.id}/${hd || !c.has_preview ? "clip" : "preview"}.mp4?v=${c.version}`} controls preload={hd ? "metadata" : "auto"} playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
+        {!c.has_file && c.has_review && !rendering ? <><video key={`rv${c.id}`} src={`/media/${c.id}/review.mp4`} controls playsInline preload="metadata" className="aspect-video w-full rounded-lg bg-black" />
+          <div className="mt-1 text-[11px] text-muted">Лёгкая копия отсеянного момента (360p, без монтажа, как в записи). {c.error}</div></>
+          : c.has_file && !rendering ? <><video key={c.version + (hd ? "hd" : "lo")} poster={`/media/${c.id}/thumb.jpg?v=${c.version}`} src={`/media/${c.id}/${hd || !c.has_preview ? "clip" : "preview"}.mp4?v=${c.version}`} controls preload={hd ? "metadata" : "auto"} playsInline className="aspect-[9/16] w-full rounded-lg bg-black" />
           {c.has_preview && <button className="mt-1 text-[11px] text-muted underline" onClick={() => setHd(!hd)}>{hd ? "лёгкое превью (быстрее)" : "полное качество (тяжелее)"}</button>}</>
           : <div className="grid aspect-[9/16] w-full place-items-center rounded-lg bg-black text-sm text-muted">{rendering ? <span className="flex items-center gap-2"><RefreshCw className="size-4 animate-spin" />собирается…</span>
             : c.status === "expired" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-fg">Отсеян автоматически</b>{c.error}<span className="mt-2 block text-xs">Видео для него не собиралось. Пороги отсева меняются в «Настройках → Очередь и рассылка».</span></span>
@@ -117,7 +155,12 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
             : "файл удалён по сроку хранения"}</div>}
       </div>
       <div className="min-w-0">
-        <Segmented value={tab} onChange={setTab} options={[{ value: "post", label: "Публикация" }, { value: "edit", label: "Монтаж" }, { value: "why", label: "Почему нарезан" }]} />
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-xs text-muted">Ваша оценка момента:</span>
+          {([["good", c.status === "expired" ? "Зря отсеяли" : "Хороший"], ["bad", c.status === "expired" ? "Отсеяли верно" : "Слабый"]] as const).map(([v, l]) =>
+            <Button key={v} size="sm" variant={c.human === v ? "primary" : "ghost"} loading={busy === "label"} onClick={() => run("label", () => api(`/api/clips/${c.id}/label`, { body: { value: c.human === v ? null : v } })).then(() => reload())}>{l}</Button>)}
+          <span className="text-[11px] text-muted">по этим отметкам видно, где судья ошибается (Статистика → «Аудит оценки»)</span></div>
+        <Segmented value={tab} onChange={setTab} options={[{ value: "post", label: "Публикация" }, { value: "edit", label: "Монтаж" }, { value: "why", label: "Почему нарезан" }, { value: "trace", label: "Хронология решений" }]} />
+        {tab === "trace" && <Timeline c={c} />}
         {tab === "post" && <div className="mt-4 space-y-4">
           <Field label="Заголовок" hint={`${meta.title.length}/100 · для YouTube и VK — название ролика, в Telegram — первая строка`}><Input value={meta.title} maxLength={100} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></Field>
           <Field label="Описание" hint="Ссылка на стримера и хэштеги добавляются по шаблону площадки."><Textarea rows={3} value={meta.description} onChange={(e) => setMeta({ ...meta, description: e.target.value })} /></Field>

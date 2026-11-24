@@ -209,10 +209,12 @@ def create_api(app: "App") -> FastAPI:
             if job["status"] == "done":
                 store.update_publication(pub["id"], status="done", done_at=time.time(), error=None)
                 store.update(pub["clip_id"], status="published")
+                store.add_trace(pub["clip_id"], "publish", "DeadSouls завершил публикацию", "ok", target=pub["target_id"], job=str(job["id"]))
                 app.publisher.note_outcome(pub["target_id"], True)
             else:
                 err = "отменена в DeadSouls" if job["status"] == "cancelled" else f"{job.get('errorCode') or ''} {job.get('error') or 'ошибка'}"
                 store.update_publication(pub["id"], status="error", error=err[:500], done_at=time.time())
+                store.add_trace(pub["clip_id"], "publish", "DeadSouls не смог опубликовать", "error", target=pub["target_id"], job=str(job["id"]), error=err[:300])
                 if job["status"] == "failed":
                     app.publisher.note_outcome(pub["target_id"], False, err)
         done = {int(i) for i in body.get("cancel_done") or []}
@@ -582,13 +584,14 @@ def create_api(app: "App") -> FastAPI:
 
     # ---- clips ----
     def clip_out(c: dict, full: bool = False) -> dict:
-        out = {k: v for k, v in c.items() if full or k not in ("transcript", "subs")}
+        out = {k: v for k, v in c.items() if full or k not in ("transcript", "subs", "trace")}
         if not full and out.get("reasons"):
             out["reasons"] = {k: v for k, v in out["reasons"].items() if k not in ("hype", "chat_sample")}
         d = Path(c["path"]).parent if c["path"] else None
         out["has_file"] = bool(d and (d / "clip.mp4").exists())
         out["has_source"] = bool(c.get("src_path") and Path(c["src_path"]).exists())
         out["has_source_preview"] = bool(d and (d / "source.mp4").exists())
+        out["has_review"] = bool(c.get("review_path") and Path(c["review_path"]).exists())
         out["has_preview"] = bool(d and (d / "preview.mp4").exists())
         out["publications"] = store.rows("SELECT * FROM publications WHERE clip_id = ? ORDER BY id", c["id"])
         prof = app.profile(c["login"])
@@ -736,6 +739,7 @@ def create_api(app: "App") -> FastAPI:
         if not c["path"]:
             raise HTTPException(400, "файл клипа уже удалён")
         for tid in target_ids:
+            store.add_trace(clip_id, "moderation", f"Отправлен на публикацию: {(store.target(tid) or {}).get('name', tid)}", "queue", target=tid)
             if not store.add_publication(clip_id, tid):
                 store.execute("UPDATE publications SET status = 'queued', error = NULL, created_at = ? "
                               "WHERE clip_id = ? AND target_id = ? AND status IN ('error', 'deleted')",
@@ -821,10 +825,66 @@ def create_api(app: "App") -> FastAPI:
             store.execute(f"UPDATE clips SET status = ? WHERE id IN ({q})", "rejected" if action == "reject" else "expired", *ids)
         return {"count": len(ids), "dry_run": bool(body.get("dry_run")), "of": len(rows)}
 
+    @api.post("/api/clips/{clip_id}/label")
+    async def label_clip(clip_id: int, value: str | None = Body(None, embed=True)):
+        """A human verdict on any clip, rejected ones included: 'good' or 'bad'. It is what the scoring is calibrated against."""
+        get_clip(clip_id)
+        if value not in (None, "good", "bad"):
+            raise HTTPException(400, "value: good | bad | null")
+        store.update(clip_id, human=value)
+        store.add_trace(clip_id, "human", {"good": "Человек: момент хороший", "bad": "Человек: момент слабый", None: "Оценка человека снята"}[value], value)
+        return {"ok": True, "human": value}
+
+    @api.get("/api/scoring-audit")
+    async def scoring_audit(days: int = 7, project: int = 0):
+        """How well the scoring agrees with itself and with people: where good moments are lost and how strict the judge is."""
+        rows = store.rows("SELECT id, project_id, score, status, source, judge, reasons, human, error FROM clips WHERE created_at > ? AND judge IS NOT NULL "
+                          + ("AND project_id = ? " if project else "") + "ORDER BY id DESC LIMIT 5000",
+                          *([time.time() - days * 86400] + ([project] if project else [])))
+        def would(c):
+            return app.skip_reason(c["judge"], app.cfg(c["project_id"])) is None
+        norm = [c for c in rows if not (c["reasons"] or {}).get("shadow")]
+        shadow = [c for c in rows if (c["reasons"] or {}).get("shadow")]
+        rate = lambda xs: round(100 * sum(1 for c in xs if would(c)) / len(xs), 1) if xs else None
+        buckets = []
+        for lo, hi in ((0, 6), (6, 8), (8, 12), (12, 20), (20, 9999)):
+            xs = [c for c in rows if lo <= c["score"] < hi]
+            if xs:
+                buckets.append({"from": lo, "to": hi if hi < 9999 else None, "judged": len(xs), "would_pass": sum(1 for c in xs if would(c)), "pass_pct": rate(xs)})
+        vir = sorted((c["judge"] or {}).get("virality") or 0 for c in rows)
+        q = lambda p: vir[min(int(len(vir) * p), len(vir) - 1)] if vir else None
+        labeled = [c for c in store.rows("SELECT id, project_id, judge, human, status FROM clips WHERE created_at > ? AND human IS NOT NULL "
+                                         + ("AND project_id = ? " if project else ""), *([time.time() - days * 86400] + ([project] if project else [])))]
+        good = [c for c in labeled if c["human"] == "good"]
+        bad = [c for c in labeled if c["human"] == "bad"]
+        agree = lambda xs, want: sum(1 for c in xs if c["judge"] and would(c) == want)
+        out = {"days": days, "judged": len(rows), "judge_pass_pct": rate(norm), "shadow": {"n": len(shadow), "would_pass": sum(1 for c in shadow if would(c)), "pass_pct": rate(shadow)},
+               "virality": {"p10": q(.1), "p50": q(.5), "p90": q(.9)}, "buckets": buckets,
+               "human": {"good": len(good), "bad": len(bad), "good_judge_passed": agree(good, True), "good_judge_rejected": agree(good, False),
+                         "bad_judge_passed": agree(bad, True), "bad_judge_rejected": agree(bad, False)},
+               "thresholds": {"virality": app.s.auto_skip_virality, "hook": app.s.min_hook, "detector": app.s.process_min_score}}
+        hints = []
+        if shadow and norm and out["shadow"]["pass_pct"] is not None and out["judge_pass_pct"]:
+            if len(shadow) >= 20 and out["shadow"]["pass_pct"] >= 0.6 * out["judge_pass_pct"]:
+                hints.append(f"Моменты, отсеянные детектором, проходят судью почти так же часто ({out['shadow']['pass_pct']}% против {out['judge_pass_pct']}%): порог детектора отсекает много хорошего, его стоит снизить.")
+            elif len(shadow) >= 20:
+                hints.append(f"Порог детектора работает: отсеянные им моменты проходят судью реже ({out['shadow']['pass_pct']}% против {out['judge_pass_pct']}%).")
+        elif len(shadow) < 20:
+            hints.append(f"Контрольная выборка пока мала ({len(shadow)}), для выводов по порогу детектора нужно не меньше 20.")
+        if len(good) >= 10 and out["human"]["good_judge_rejected"] / max(len(good), 1) > 0.3:
+            hints.append(f"Судья отверг {out['human']['good_judge_rejected']} из {len(good)} моментов, которые вы отметили хорошими: он строже вас, стоит снизить порог виральности или смягчить подсказку.")
+        if len(bad) >= 10 and out["human"]["bad_judge_passed"] / max(len(bad), 1) > 0.3:
+            hints.append(f"Судья пропустил {out['human']['bad_judge_passed']} из {len(bad)} моментов, которые вы отметили слабыми: он мягче вас.")
+        if len(good) + len(bad) < 20:
+            hints.append("Отмечайте клипы «хороший» и «слабый» (в том числе отсеянные): после 20 отметок я покажу, где судья расходится с вами.")
+        out["hints"] = hints
+        return out
+
     @api.post("/api/clips/{clip_id}/reject")
     async def reject(clip_id: int):
         get_clip(clip_id)
         store.update(clip_id, status="rejected")
+        store.add_trace(clip_id, "moderation", "Отклонён вручную", "reject")
         store.execute("DELETE FROM publications WHERE clip_id = ? AND status = 'queued'", clip_id)
         return {"ok": True}
 
@@ -844,6 +904,11 @@ def create_api(app: "App") -> FastAPI:
     @api.get("/media/{clip_id}/{name}")
     async def media(clip_id: int, name: str, v: str = ""):
         c = get_clip(clip_id)
+        if name == "review.mp4" and c.get("review_path"):
+            f = Path(c["review_path"])
+            if not f.exists():
+                raise HTTPException(404)
+            return FileResponse(f, headers={"Cache-Control": "no-cache"})
         if name not in ("clip.mp4", "thumb.jpg", "source.mp4", "preview.mp4") or not c["path"]:
             raise HTTPException(404)
         f = Path(c["path"]).parent / name

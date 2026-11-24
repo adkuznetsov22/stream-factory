@@ -52,7 +52,8 @@ COLUMNS = {
     "clips": {"meta": "TEXT", "transcript": "TEXT", "manual": "INTEGER DEFAULT 0", "error": "TEXT", "reasons": "TEXT",
               "subs": "TEXT", "edit": "TEXT", "src_path": "TEXT", "src_duration": "REAL", "duplicate_of": "INTEGER",
               "version": "INTEGER DEFAULT 1", "updated_at": "REAL", "stream_title": "TEXT",
-              "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL", "project_id": "INTEGER"},
+              "source": "TEXT", "judge": "TEXT", "safety": "TEXT", "rank": "REAL", "label": "REAL", "project_id": "INTEGER",
+              "trace": "TEXT", "human": "TEXT", "review_path": "TEXT"},
     "targets": {"quiet_from": "INTEGER", "quiet_to": "INTEGER", "caption": "TEXT", "checked_at": "REAL",
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0",
@@ -67,7 +68,7 @@ INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_login ON clips (login, created_at)",
     "CREATE INDEX IF NOT EXISTS pub_clip ON publications (clip_id)",
 ]
-JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags", "profile", "overrides", "rubric"}
+JSON_FIELDS = {"judge", "safety", "policy", "published", "timings", "meta", "config", "reasons", "subs", "edit", "remote", "facecam", "hashtags", "profile", "overrides", "rubric", "trace"}
 
 
 def _decode(row: dict) -> dict:
@@ -191,6 +192,12 @@ class Store:
 
     def clip(self, clip_id: int) -> dict | None:
         return self.row("SELECT * FROM clips WHERE id = ?", clip_id)
+
+    def add_trace(self, clip_id: int, stage: str, title: str, verdict: str | None = None, **detail):
+        """One step of the clip's decision timeline (what was looked at, what was concluded). Appended atomically."""
+        item = {"t": round(time.time(), 2), "stage": stage, "title": title, "verdict": verdict, "detail": detail or None}
+        self.execute("UPDATE clips SET trace = json_insert(COALESCE(trace, '[]'), '$[#]', json(?)) WHERE id = ?",
+                     json.dumps(item, ensure_ascii=False, default=str), clip_id)
 
     def recent(self, limit: int = 20) -> list[dict]:
         return self.rows("SELECT * FROM clips ORDER BY id DESC LIMIT ?", limit)

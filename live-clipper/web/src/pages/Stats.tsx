@@ -22,6 +22,9 @@ export default function Stats() {
   const [days, setDays] = useState("7");
   const { data } = useApi<S>(`/api/stats?days=${days}`);
   const ins = useApi<{ variants: { key: number; posts: number; avg_views: number }[]; hours: { key: number; posts: number; avg_views: number }[]; samples: number }>("/api/stats/insights");
+  const audit = useApi<{ judged: number; judge_pass_pct: number | null; shadow: { n: number; would_pass: number; pass_pct: number | null }; virality: { p10: number | null; p50: number | null; p90: number | null };
+    buckets: { from: number; to: number | null; judged: number; would_pass: number; pass_pct: number | null }[]; thresholds: { virality: number; hook: number; detector: number };
+    human: { good: number; bad: number; good_judge_passed: number; good_judge_rejected: number; bad_judge_passed: number; bad_judge_rejected: number }; hints: string[] }>(`/api/scoring-audit?days=${days === "1" ? 7 : days}`).data;
   const cal = useApi<{ n: number; correlation: number | null; verdict: string; buckets: { label: string; posts: number; avg_views: number | null }[] }>(`/api/stats/calibration?days=${days === "1" ? 7 : days}`).data;
   const exp = useApi<{ groups: { group: string; accounts: number; posts: number; avg_views: number; median_views: number; share_over_1000: number }[]; verdict: string }>("/api/stats/experiments").data;
   const rep = useApi<Report>(`/api/projects/report?days=${days}`).data;
@@ -46,6 +49,17 @@ export default function Stats() {
       {exp && exp.groups.length > 0 && <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Группа</th><th>Аккаунтов</th><th>Постов</th><th>Просмотров на пост</th><th>Медиана</th><th>Постов от 1000</th></tr></thead>
         <tbody>{exp.groups.map((g) => <tr key={g.group} className="border-t border-line"><td className="px-4 py-2 font-medium">{g.group}</td><td>{g.accounts}</td><td className="tabular-nums">{g.posts}</td><td className="tabular-nums font-semibold">{num(g.avg_views)}</td><td className="tabular-nums">{num(g.median_views)}</td><td className="tabular-nums">{Math.round(g.share_over_1000 * 100)}%</td></tr>)}</tbody></table>}
       <div className="border-t border-line px-4 py-2 text-sm text-muted">{exp?.verdict}</div></Card>
+    <Card className="mb-5"><CardHeader title="Аудит оценки: почему клипы отсеиваются" hint="Показывает, строг ли судья и не теряем ли мы хорошие моменты на пороге детектора. Часть отсеянных моментов (контрольная выборка) всё равно оценивается судьёй, а вы можете отмечать любые клипы «хороший» или «слабый»." />
+      <div className="grid gap-3 p-4 sm:grid-cols-4">
+        <div><div className="text-xs text-muted">Оценено судьёй</div><div className="text-xl font-semibold tabular-nums">{audit?.judged ?? 0}</div><div className="text-[11px] text-muted">проходят пороги: {audit?.judge_pass_pct ?? "—"}%</div></div>
+        <div><div className="text-xs text-muted">Контрольная выборка</div><div className="text-xl font-semibold tabular-nums">{audit?.shadow.n ?? 0}</div><div className="text-[11px] text-muted">отсечены детектором, прошли бы судью: {audit?.shadow.pass_pct ?? "—"}%</div></div>
+        <div><div className="text-xs text-muted">Виральность (медиана / p90)</div><div className="text-xl font-semibold tabular-nums">{audit?.virality.p50 ?? "—"} / {audit?.virality.p90 ?? "—"}</div><div className="text-[11px] text-muted">порог {audit?.thresholds.virality}, хук от {audit?.thresholds.hook}</div></div>
+        <div><div className="text-xs text-muted">Ваши отметки</div><div className="text-xl font-semibold tabular-nums">{(audit?.human.good ?? 0) + (audit?.human.bad ?? 0)}</div><div className="text-[11px] text-muted">хороших {audit?.human.good ?? 0}, слабых {audit?.human.bad ?? 0}</div></div>
+      </div>
+      {audit && audit.buckets.length > 0 && <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th className="px-4 py-2">Сигнал детектора</th><th>Оценено судьёй</th><th>Прошли бы пороги</th><th>Доля</th></tr></thead>
+        <tbody>{audit.buckets.map((b) => <tr key={b.from} className="border-t border-line"><td className="px-4 py-2">{b.from}–{b.to ?? "…"}{b.to != null && b.to <= audit.thresholds.detector ? <span className="ml-2 text-xs text-muted">ниже порога {audit.thresholds.detector}</span> : null}</td><td className="tabular-nums">{b.judged}</td><td className="tabular-nums">{b.would_pass}</td><td className="tabular-nums">{b.pass_pct}%</td></tr>)}</tbody></table>}
+      {audit && (audit.human.good + audit.human.bad) > 0 && <div className="border-t border-line px-4 py-2 text-sm text-muted">Из отмеченных вами хорошими судья пропустил {audit.human.good_judge_passed} и отверг {audit.human.good_judge_rejected}; из слабых пропустил {audit.human.bad_judge_passed} и отверг {audit.human.bad_judge_rejected}.</div>}
+      {audit?.hints.map((h, i) => <div key={i} className="border-t border-line px-4 py-2 text-sm">{h}</div>)}</Card>
     <Card className="mb-5"><CardHeader title="Насколько судья угадывает просмотры" hint="Сравнение оценки ИИ-судьи с тем, сколько просмотров реально набрали посты (старше суток, с внесёнными цифрами). Если связи нет, оценка не помогает отбору, и критерии надо менять в профиле проекта." />
       <div className="grid gap-3 p-4 sm:grid-cols-4">
         <div><div className="text-xs text-muted">Постов в выборке</div><div className="text-xl font-semibold tabular-nums">{cal?.n ?? 0}</div></div>

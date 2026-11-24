@@ -46,7 +46,9 @@ banners — области с рекламой букмекеров, казин�
  "description": "1 предложение",
  "safety": {{"категория": {{"level": 0-3, "evidence": "что именно"}}}},
  "banners": ["C2:E3"],
- "why": "1-2 предложения: почему зайдёт или не зайдёт"}}"""
+ "pros": ["до 3 коротких сильных сторон момента, если есть"],
+ "cons": ["до 3 коротких слабых сторон или причин, почему не зайдёт, если есть"],
+ "why": "1-2 предложения: итог, почему зайдёт или не зайдёт"}}"""
 
 
 GRID = "drawgrid=w=iw/10:h=ih/10:t=2:c=yellow@0.8," + ",".join(
@@ -119,6 +121,8 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     if "virality" not in out:
         raise RuntimeError("judge returned no virality")
     out["virality"] = max(0.0, min(float(out["virality"]), 100.0))
+    for k in ("pros", "cons"):
+        out[k] = [str(x)[:160] for x in (out.get(k) or []) if x][:4] if isinstance(out.get(k), list) else []
     trim = out.get("trim") or {}
     try:
         a, b = float(trim.get("start", 0)), float(trim.get("end", t1 - t0))

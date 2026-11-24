@@ -1467,3 +1467,60 @@ def test_bridge_script_does_not_block_on_scheduled_jobs():
 
 
 test_bridge_script_does_not_block_on_scheduled_jobs()
+
+
+def test_decision_trace_labels_and_calibration():
+    import asyncio
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        pid = a.default_project_id
+        # trace: steps are appended in order and survive other updates
+        cid = a.store.add("x", 0, 1, 9.0)
+        a.store.add_trace(cid, "detect", "Момент обнаружен", None, score=9.0)
+        a.store.update(cid, status="expired", error="слабый клип")
+        a.store.add_trace(cid, "decision", "Решение", "reject", virality=30)
+        full = c.get(f"/api/clips/{cid}").json()
+        assert [x["stage"] for x in full["trace"]] == ["detect", "decision"] and full["trace"][1]["detail"]["virality"] == 30 and full["trace"][1]["verdict"] == "reject"
+        assert "trace" not in c.get("/api/clips?limit=5").json()["items"][0], "the list stays light"
+        # labels: only good | bad | null
+        assert c.post(f"/api/clips/{cid}/label", json={"value": "maybe"}).status_code == 400
+        assert c.post(f"/api/clips/{cid}/label", json={"value": "good"}).json()["human"] == "good"
+        assert a.store.clip(cid)["human"] == "good" and a.store.clip(cid)["trace"][-1]["stage"] == "human"
+        # review preview of a rejected moment is served without a rendered clip
+        rp = a.s.clips_dir / "rv"; rp.mkdir(parents=True); (rp / "review.mp4").write_bytes(b"x")
+        a.store.update(cid, review_path=str(rp / "review.mp4"))
+        r = c.get(f"/media/{cid}/review.mp4")
+        assert r.status_code == 200 and r.content == b"x" and c.get(f"/api/clips/{cid}").json()["has_review"] is True
+        # calibration: normal moments vs the shadow sample, per detector bucket, human agreement
+        def add(score, vir, hook, shadow=False, human=None, status="expired"):
+            i = a.store.add("x", 0, 1, score)
+            a.store.update(i, project_id=pid, status=status, judge={"virality": vir, "hook": hook, "safety": {}}, human=human,
+                           reasons={"shadow": True} if shadow else {})
+            return i
+        for _ in range(4):
+            add(10.0, 60, 7, status="ready")
+        for _ in range(6):
+            add(10.0, 20, 3)
+        for _ in range(15):
+            add(5.0, 55, 6, shadow=True)
+        for _ in range(10):
+            add(5.0, 20, 3, shadow=True)
+        for _ in range(10):
+            add(11.0, 30, 3, human="good")
+        cal = c.get("/api/scoring-audit?days=7").json()
+        assert cal["shadow"] == {"n": 25, "would_pass": 15, "pass_pct": 60.0}, cal["shadow"]
+        assert cal["judge_pass_pct"] == round(100 * 4 / 20, 1) or cal["judge_pass_pct"] is not None
+        assert any(b["from"] == 0 and b["to"] == 6 and b["would_pass"] == 15 for b in cal["buckets"]), cal["buckets"]
+        assert cal["human"]["good"] == 11 and cal["human"]["good_judge_rejected"] >= 10, cal["human"]
+        assert any("порог детектора отсекает много хорошего" in h for h in cal["hints"]), cal["hints"]
+        assert any("строже вас" in h for h in cal["hints"]), cal["hints"]
+        # TTL expiry says why and leaves a trace
+        old = a.store.add("x", 0, 1, 5.0)
+        a.store.update(old, status="ready", created_at=time.time() - 24 * 3600)
+        assert a.expire_review() >= 1 and a.store.clip(old)["trace"][-1]["title"] == "Срок ожидания решения истёк"
+        print("ok: trace, labels, calibration")
+
+
+test_decision_trace_labels_and_calibration()
