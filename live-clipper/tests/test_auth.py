@@ -1846,3 +1846,45 @@ def test_stats_sync_matches_posts_and_counts_views():
 
 
 test_stats_sync_matches_posts_and_counts_views()
+
+
+def test_failed_post_found_on_profile_is_rescued():
+    import asyncio
+    import time
+    from live_clipper import stats_sync
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        now = time.time()
+        t = a.store.add_target(kind="tiktok_bridge", name="TikTok nick", config={"account_id": "A1"})
+        a.store.update_target(t, enabled=1, check_ok=1)
+        pubs = []
+        for title, ago in (("Машина убита но стример не сдаётся побег с четырьмя звёздами", 3000), ("Совсем другой клип про рыбалку", 2500), ("Третий клип про самолёт", 2000)):
+            cid = a.store.add("x", 0, 1, 5.0)
+            a.store.update(cid, status="rejected", meta={"title": title, "description": ""})
+            pid = a.store.add_publication(cid, t)
+            a.store.update_publication(pid, status="error", error="failed: job_failed Task failed in DeadSouls", done_at=now - ago + 600)
+            a.store._update("publications", pid, {"created_at": now - ago})
+            pubs.append((pid, cid))
+        a.store.update_target(t, acct_state="paused", error_streak=3)
+        a.account_agent.event(t, "state", "Автопауза: 3 ошибок публикации подряд (failed)", True)
+        videos = [{"id": "9", "url": "https://www.tiktok.com/@nick/video/9", "desc": "Машина убита, но стример не сдаётся: побег с четырьмя звёздами", "created": now - 2900,
+                   "views": 218, "likes": 4, "comments": 0, "shares": 0}]
+
+        class Fake:
+            def __init__(self, client, key): pass
+            async def videos(self, handle): return videos
+        stats_sync.PROVIDERS["scrapecreators"] = Fake
+        a.s.stats_provider, a.s.stats_api_key = "scrapecreators", "k"
+        r = asyncio.run(a.stats.run_once())
+        assert r["ok"] and r["rescued"] == 1 and r["matched"] == 1, r
+        p = [a.store.row("SELECT * FROM publications WHERE id = ?", i) for i, _ in pubs]
+        assert p[0]["status"] == "done" and p[0]["error"] is None and p[0]["url"].endswith("/video/9") and p[0]["views"] == 218
+        assert p[1]["status"] == "error" and p[2]["status"] == "error", "posts without a caption match stay failed, nobody steals another post's video"
+        assert a.store.clip(pubs[0][1])["status"] == "published"
+        tt = a.store.target(t)
+        assert tt["acct_state"] == "ready" and tt["error_streak"] == 0, "the autopause caused by the false failures is lifted"
+        assert any("найден в TikTok" in e["title"] for e in a.store.clip(pubs[0][1])["trace"])
+        print("ok: failed post rescued from the public profile")
+
+
+test_failed_post_found_on_profile_is_rescued()

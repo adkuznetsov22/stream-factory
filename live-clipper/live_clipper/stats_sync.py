@@ -65,8 +65,9 @@ class ScrapeCreators:
 PROVIDERS = {"scrapecreators": ScrapeCreators}
 
 
-def match(pub: dict, videos: list[dict], taken: set[str]) -> tuple[dict | None, str]:
-    """Which public video is this publication? Time window first, then the caption; an unlucky guess is worse than waiting."""
+def match(pub: dict, videos: list[dict], taken: set[str], strict: bool = False) -> tuple[dict | None, str]:
+    """Which public video is this publication? Time window first, then the caption; an unlucky guess is worse than waiting.
+    strict: only a caption match counts (used for posts DeadSouls reported as failed, which must not steal another post's video)."""
     start = (pub.get("started_at") or pub.get("created_at") or 0) - 600
     end = (pub.get("done_at") or time.time()) + 3 * 3600
     if pub.get("scheduled_at"):
@@ -78,7 +79,7 @@ def match(pub: dict, videos: list[dict], taken: set[str]) -> tuple[dict | None, 
     scored = sorted(((len(mine & tokens(v["desc"])) / max(len(mine | tokens(v["desc"])), 1), v) for v in window), key=lambda x: -x[0])
     if scored[0][0] >= 0.25:
         return scored[0][1], f"подпись совпала на {round(scored[0][0] * 100)}%"
-    if len(window) == 1 and window[0]["created"] - (pub.get("done_at") or start) < 1200:
+    if not strict and len(window) == 1 and window[0]["created"] - (pub.get("done_at") or start) < 1200:
         return window[0], "единственный пост в это время"
     return None, ""
 
@@ -117,7 +118,8 @@ class StatsSync:
         since = time.time() - self.app.s.stats_days * 86400
         rows = self.app.store.rows(
             "SELECT p.id, p.clip_id, p.status, p.url, p.post_id, p.created_at, p.done_at, p.scheduled_at, c.meta FROM publications p JOIN clips c ON c.id = p.clip_id "
-            "WHERE p.target_id = ? AND p.status IN ('done', 'publishing') AND COALESCE(p.done_at, p.created_at) > ?", target["id"], since)
+            "WHERE p.target_id = ? AND (p.status IN ('done', 'publishing') OR (p.status = 'error' AND (p.error LIKE '%job_failed%' OR p.error LIKE '%DeadSouls%'))) "
+            "AND COALESCE(p.done_at, p.created_at) > ? ORDER BY CASE p.status WHEN 'error' THEN 1 ELSE 0 END, p.id", target["id"], since)
         for r in rows:
             m = r.get("meta") or {}
             r["text"] = f"{m.get('title', '')} {m.get('description', '')}"
@@ -127,7 +129,7 @@ class StatsSync:
         p, store = self.provider(), self.app.store
         pubs = self._pubs(target)
         if not p or not pubs:
-            return {"requests": 0, "matched": 0, "updated": 0}
+            return {"requests": 0, "matched": 0, "updated": 0, "rescued": 0}
         if self.used_today() >= self.app.s.stats_daily_cap:
             raise RuntimeError(f"дневной лимит запросов ({self.app.s.stats_daily_cap}) исчерпан")
         self._count()
@@ -135,27 +137,51 @@ class StatsSync:
         by_id = {v["id"]: v for v in videos}
         taken = {x["post_id"] for x in pubs if x.get("post_id")}
         matched = updated = 0
+        rescued = 0
         for pub in pubs:
             v = by_id.get(pub.get("post_id") or "")
-            if not v and not pub.get("post_id") and pub["status"] == "done":
-                v, how = match(pub, videos, taken)
+            if not v and not pub.get("post_id") and pub["status"] in ("done", "error"):
+                v, how = match(pub, videos, taken, strict=pub["status"] == "error")
                 if v:
                     taken.add(v["id"])
                     matched += 1
-                    store.add_trace(pub["clip_id"], "stats", f"Пост найден в TikTok: {target['name']}", "ok", url=v["url"], how=how, post=v["id"])
+                    if pub["status"] == "error":
+                        rescued += 1
+                        self._rescue(target, pub, v, how)
+                    else:
+                        store.add_trace(pub["clip_id"], "stats", f"Пост найден в TikTok: {target['name']}", "ok", url=v["url"], how=how, post=v["id"])
                     store._update("publications", pub["id"], {"post_id": v["id"], "url": v["url"]})
             if v:
                 store._update("publications", pub["id"], {"views": v["views"], "views_at": time.time()})
                 store.snapshot(pub["id"], v["views"], v["likes"], v["comments"], v["shares"])
                 updated += 1
-        return {"requests": 1, "matched": matched, "updated": updated}
+        if rescued:
+            self._unpause(target)
+        return {"requests": 1, "matched": matched, "updated": updated, "rescued": rescued}
+
+    def _rescue(self, target: dict, pub: dict, v: dict, how: str):
+        """DeadSouls can report 'failed' for a post that did go out (it cannot confirm the Publish button): the public profile is the truth."""
+        st = self.app.store
+        st._update("publications", pub["id"], {"status": "done", "error": None, "done_at": v["created"]})
+        st.update(pub["clip_id"], status="published")
+        st.add_trace(pub["clip_id"], "publish", f"DeadSouls сообщил об ошибке, но пост найден в TikTok: {target['name']}", "ok", url=v["url"], how=how, was=pub.get("error"))
+        self.app.publisher.note_outcome(target["id"], True)
+        log.info("публикация #%d на %s: DeadSouls сообщил ошибку, но пост есть в TikTok (%s)", pub["id"], target["name"], v["url"])
+
+    def _unpause(self, target: dict):
+        t = self.app.store.target(target["id"])
+        if t and t.get("acct_state") == "paused" and (t.get("error_streak") or 0) == 0:
+            last = self.app.store.row("SELECT text FROM acct_events WHERE target_id = ? AND kind = 'state' ORDER BY id DESC LIMIT 1", t["id"])
+            if last and last["text"].startswith("Автопауза"):
+                self.app.store.update_target(t["id"], acct_state="ready")
+                self.app.account_agent.event(t["id"], "state", "Автопауза снята: посты, которые DeadSouls счёл ошибочными, найдены в TikTok", True)
 
     async def run_once(self) -> dict:
         s = self.app.s
         if not (s.stats_provider and s.stats_api_key):
             self.last = {**self.last, "ok": None, "message": "провайдер статистики не подключён"}
             return self.last
-        tot = {"requests": 0, "matched": 0, "updated": 0}
+        tot = {"requests": 0, "matched": 0, "updated": 0, "rescued": 0}
         errors = []
         for t in self.app.store.targets(enabled_only=True):
             if t["kind"] != "tiktok_bridge":

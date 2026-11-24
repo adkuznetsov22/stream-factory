@@ -29,7 +29,7 @@ function StatsProvider({ f, set }: { f: any; set: (k: string) => (v: any) => voi
     <div className="space-y-2 border-t border-line px-4 py-3 text-sm">
       {data?.connected ? <div className="text-muted">Аккаунтов под наблюдением: <b className="text-fg">{data.accounts}</b>, постов найдено в TikTok: <b className="text-fg">{data.matched}</b>. Ориентировочно {data.estimate_requests_day} запросов в сутки, около ${data.estimate_usd_month} в месяц; сегодня потрачено запросов: {data.requests_today} из {data.daily_cap}.</div>
         : <div className="text-muted">Выберите поставщика и вставьте ключ, затем сохраните настройки (кнопка вверху).</div>}
-      {last?.at ? <div className={last.ok ? "text-ok" : "text-err"}>Последний запуск: {new Date(last.at * 1000).toLocaleTimeString("ru-RU")}, {last.message}; найдено новых постов {last.matched}, обновлено {last.updated}.</div> : null}
+      {last?.at ? <div className={last.ok ? "text-ok" : "text-err"}>Последний запуск: {new Date(last.at * 1000).toLocaleTimeString("ru-RU")}, {last.message}; найдено новых постов {last.matched}, обновлено {last.updated}{last.rescued ? `, ошибочных у DeadSouls, но вышедших в TikTok: ${last.rescued}` : ""}.</div> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Input className="w-56" placeholder="ник аккаунта для проверки" value={handle} onChange={(e) => setHandle(e.target.value)} />
         <Button size="sm" loading={busy === "chk"} disabled={!data?.connected || !handle.trim()} onClick={() => run("chk", () => api("/api/stats-sync/check", { body: { handle: handle.trim() } })).then((r) => setRes(r))}>Проверить ник</Button>
