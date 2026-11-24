@@ -40,7 +40,7 @@ html = get("/")[1].decode()
 assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
 check(f"файлы сборки из index.html ({len(assets)})", lambda: [get(a) for a in assets] and None)
 for path in ("/api/me", "/api/status", "/api/health", "/api/clips?view=review&limit=20", "/api/clips?view=errors&limit=5", "/api/targets",
-             "/api/accounts", "/api/bridge-info", "/api/streamers", "/api/projects", "/api/stats?days=7", "/api/scoring-audit?days=7", "/api/stats/insights", "/api/projects/report?days=7", "/api/stats/calibration", "/api/stats/experiments", "/api/publications/views-template.csv", "/api/project-presets",
+             "/api/accounts", "/api/bridge-info", "/api/streamers", "/api/projects", "/api/stats?days=7", "/api/scoring-audit?days=7", "/api/drain", "/api/digest", "/api/stats/insights", "/api/projects/report?days=7", "/api/stats/calibration", "/api/stats/experiments", "/api/publications/views-template.csv", "/api/project-presets",
              "/api/publications?target_id=0&status_=", "/api/settings", "/api/brain", "/api/users"):
     check(path, lambda p=path: get(p))
 

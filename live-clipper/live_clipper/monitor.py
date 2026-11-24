@@ -43,13 +43,13 @@ class Monitor:
         self.sent[key] = time.time()
         asyncio.get_event_loop().create_task(self._send(text))
 
-    async def _send(self, text: str):
+    async def _send(self, text: str, head: str = "⚠️ Live Clipper"):
         cfg = self.bot()
         if not cfg:
             return
         try:
             await publish._tg(self.app.http, cfg, "sendMessage",
-                              data={"chat_id": self.app.s.alerts_chat_id, "text": f"⚠️ Live Clipper\n{text}"}, timeout=15)
+                              data={"chat_id": self.app.s.alerts_chat_id, "text": f"{head}\n{text}"}, timeout=15)
         except Exception as e:
             log.warning("алерт не отправлен: %s", e)
 
@@ -96,11 +96,47 @@ class Monitor:
         return {"free_gb": round(du.free / 1e9, 1), "total_gb": round(du.total / 1e9, 1),
                 "data_gb": round(self.data_size / 1e9, 2), "hours_left": hours_left}
 
+    def digest(self, hours: float = 24) -> str:
+        """A short summary of the period: what came in, what went through, where it was lost, what it cost, what waits for a human."""
+        st, since = self.app.store, time.time() - hours * 3600
+        out = [f"Сводка за {hours:.0f} ч"]
+        for p in st.projects():
+            rows = st.rows("SELECT status, error, judge, meta FROM clips WHERE project_id = ? AND created_at > ?", p["id"], since)
+            if not rows:
+                continue
+            c = {}
+            for r in rows:
+                c[r["status"]] = c.get(r["status"], 0) + 1
+            why: dict = {}
+            for r in rows:
+                if r["status"] == "expired":
+                    e = r["error"] or ""
+                    k = ("слабый сигнал детектора" if e.startswith("слабый сигнал") else "оценка судьи" if e.startswith("слабый клип") else "хук" if e.startswith("слабый хук")
+                         else "перезапуск сервиса" if "перезапуск" in e else "не рассмотрели вовремя" if "не рассмотрели" in e else "контрольная выборка" if e.startswith("контрольная") else "прочее")
+                    why[k] = why.get(k, 0) + 1
+            ready = c.get("ready", 0) + c.get("published", 0)
+            out.append(f"\n{p['name']}: моментов {len(rows)}, дошли до готового {ready}, опубликовано {c.get('published', 0)}, ошибок {c.get('error', 0)}")
+            if why:
+                out.append("  отсев: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])[:4]))
+        waiting = st.row("SELECT COUNT(*) AS n FROM clips WHERE status = 'ready' AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id)")["n"]
+        pubs = st.row("SELECT COALESCE(SUM(status = 'done'), 0) AS ok, COALESCE(SUM(status = 'error'), 0) AS bad FROM publications WHERE created_at > ?", since)
+        out.append(f"\nЖдут решения: {waiting}. Публикаций: успешно {pubs['ok']}, с ошибкой {pubs['bad']}.")
+        out.append(f"ИИ за период: ${sum(self.app.ai_spent_day(p['id']) for p in st.projects()):.2f}. Диск свободно: {self.disk()['free_gb']} ГБ.")
+        bad = [t["name"] for t in st.targets(enabled_only=True) if (t.get("acct_state") or "") == "paused"]
+        if bad:
+            out.append("На паузе: " + ", ".join(bad[:6]))
+        return "\n".join(out)
+
     async def loop(self):
+        digest_day = ""
         while True:
             await asyncio.sleep(30)
             try:
                 now = time.time()
+                local = time.gmtime(now + 3 * 3600)   # Moscow time
+                if local.tm_hour == self.app.s.digest_hour and digest_day != time.strftime("%Y-%m-%d", local) and self.app.s.alerts_chat_id:
+                    digest_day = time.strftime("%Y-%m-%d", local)
+                    await self._send(self.digest(), "📊 Live Clipper")
                 for login, ch in self.app.channels.items():
                     if now - ch.started > 120 and now - ch.recorder.latest_wall > 90:
                         self.alert(f"rec:{login}", f"Запись {login} не идёт больше 90 с (переподключаюсь)")

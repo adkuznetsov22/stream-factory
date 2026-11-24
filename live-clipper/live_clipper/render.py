@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 NICE = shutil.which("nice") is not None
 W, H = 1080, 1920
-LAYOUTS = ("blur", "facecam", "full")
+LAYOUTS = ("blur", "facecam", "full", "wide")
 
 
 FFMPEG_TIMEOUT = 600
@@ -282,6 +282,13 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
             f"[b]scale=-2:1280,crop={W}:1280[game];[cam][game]vstack[base];"
         )
         title_y, sub_margin = H - 360, 560
+    elif spec.layout == "wide":
+        chain = (
+            f"{pre}split=2[a][b];"
+            f"[a]scale=-2:480,crop=270:480,boxblur=10:1,scale={W}:{H},eq=brightness=0.04:gamma=1.3:saturation=1.45[bg];"
+            f"[b]scale={W}:-2[fg];[bg][fg]overlay=0:(H-h)/2[base];"
+        )
+        title_y, sub_margin = 300, (H + W * 9 // 16) // 2 + 50
     elif spec.layout == "full":
         chain = f"{pre}scale=-2:{H},crop={W}:{H}[base];"
         title_y, sub_margin = 220, 1150
@@ -302,6 +309,7 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         lines = textwrap.wrap(text.upper(), 18, break_long_words=False)[:3] or [""]
         (clip_dir / "title.txt").write_text("\n".join(lines), encoding="utf-8")
         size = min(68, int(960 / (0.66 * max(len(x) for x in lines))))
+        title_y = max(60, min(title_y, H - 175 - (len(lines) * (size + 12) + 52)))   # never over the channel credit at the bottom
         filters.append(f"drawtext=fontfile={font}:textfile=title.txt:fontsize={size}:fontcolor=white:line_spacing=12:"
                        f"box=1:boxcolor=black@0.62:boxborderw=26:x=(w-text_w)/2:y={title_y}:enable='lt(t,4.5)'")
     if spec.context.strip():

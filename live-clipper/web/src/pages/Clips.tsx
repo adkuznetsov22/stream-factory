@@ -198,7 +198,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
               <Field label="Текст на видео (плашка)"><Input value={edit.overlay} maxLength={60} onChange={(e) => setEdit({ ...edit, overlay: e.target.value })} /></Field>
               <Field label="Плашка контекста" hint="Сверху: команды, счёт, стадия. Для киберспорта судья заполняет сам, только если это видно на кадре"><Input value={edit.context ?? ""} maxLength={40} placeholder="NAVI vs FaZe · 12:10" onChange={(e) => setEdit({ ...edit, context: e.target.value })} /></Field>
               <Field label="Раскладка"><Select value={edit.layout ?? ""} onChange={(e) => setEdit({ ...edit, layout: e.target.value || undefined })}>
-                <option value="">как у стримера / по умолчанию</option><option value="blur">геймплей по центру, размытый фон</option><option value="facecam">вебка сверху, игра снизу</option><option value="full">игра на весь экран</option></Select></Field>
+                <option value="">как у стримера / по умолчанию</option><option value="blur">геймплей по центру, размытый фон</option><option value="wide">игра целиком, счёт и HUD видны</option><option value="facecam">вебка сверху, игра снизу</option><option value="full">игра на весь экран</option></Select></Field>
             </div>
             <Toggle checked={edit.subtitles !== false} onChange={(v) => setEdit({ ...edit, subtitles: v })} label="Субтитры" />
             {edit.subtitles !== false && <div>

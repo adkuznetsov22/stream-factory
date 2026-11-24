@@ -825,6 +825,16 @@ def create_api(app: "App") -> FastAPI:
             store.execute(f"UPDATE clips SET status = ? WHERE id IN ({q})", "rejected" if action == "reject" else "expired", *ids)
         return {"count": len(ids), "dry_run": bool(body.get("dry_run")), "of": len(rows)}
 
+    @api.get("/api/digest")
+    async def digest(hours: float = 24):
+        return {"text": app.monitor.digest(max(1.0, min(hours, 168.0)))}
+
+    @api.get("/api/drain")
+    async def drain():
+        """How many clips are being built right now: a deploy waits for zero so that a restart does not throw moments away."""
+        busy = store.row("SELECT COUNT(*) AS n FROM clips WHERE status IN ('rendering', 'detected')")["n"]
+        return {"busy": busy, "queue": app.queue.qsize()}
+
     @api.post("/api/clips/{clip_id}/label")
     async def label_clip(clip_id: int, value: str | None = Body(None, embed=True)):
         """A human verdict on any clip, rejected ones included: 'good' or 'bad'. It is what the scoring is calibrated against."""

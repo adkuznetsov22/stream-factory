@@ -96,6 +96,7 @@ class Settings(BaseSettings):
 
     # Owner alerts via the Telegram bot of the first Telegram target
     alerts_chat_id: str | None = None
+    digest_hour: int = 9   # Moscow hour of the daily summary in Telegram (needs the alerts chat)
     timezone: str = "Europe/Moscow"
     dedup_window: float = 25.0
     max_targets_per_clip: int = 3
@@ -131,7 +132,7 @@ EDITABLE = [
     "max_streams", "trigger_score", "cooldown", "warmup_seconds", "reaction_delay", "clip_before", "clip_after",
     "layout", "subtitles", "mask_subtitles", "hashtags", "openrouter_api_key", "openrouter_model", "judge_model", "openai_api_key", "openai_judge_model", "model_trigger", "train_hours", "publish_paused",
     "max_publish_age_min", "retention_hours", "retention_published_hours", "retention_source_hours", "alerts_chat_id",
-    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model",
+    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model", "digest_hour",
 ]
 SECRET_FIELDS = {"openai_api_key", "openrouter_api_key", "bot_token", "access_token", "client_secret", "refresh_token"}
 

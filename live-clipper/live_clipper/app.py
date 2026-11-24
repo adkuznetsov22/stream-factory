@@ -24,7 +24,7 @@ from .ingest import Recorder, Segment
 from .monitor import Monitor
 from .policy import heuristic_safety
 from .judge import merge_safety, safe_judge, safe_verify_clean
-from .titles import PROFANITY
+from .titles import PROFANITY, clean, fallback
 from .publisher import Publisher
 from .render import LAYOUTS, RenderSpec, profanity_mutes, Transcriber, cut_source, grab_frame, render_clip
 from .store import COST_SQL, Store
@@ -538,22 +538,53 @@ class App:
             else:
                 notes["black_kept"] = "в записи есть чёрный экран, но клип ручной: оставлен как есть"
         await self.ensure_facecam(m.login, src, (trim[0] + trim[1]) / 2)
-        st0 = ch.stream
+        st0 = st = ch.stream
         hint = f"{st0.title}. " + ", ".join(ctx["glossary"].split(", ")[:40]) if ctx["glossary"] else (st0.title or "")
         allowed = {w.lower() for w in re.findall(r"[A-Za-z0-9.+-]+", ctx["glossary"] + " " + (st0.title or "") + " gta ps5 fps dlss pc vi")}
-        lines = await self.transcriber.lines(src, *trim, prompt=hint, allowed=allowed) if self.s.subtitles else []
-        lines, sub_cost = await correct_lines(self.http, self.s, lines, st0.title, ctx["topic"], ctx["glossary"])
-        transcript = " ".join(ln["text"] for ln in lines)
-        t["transcribed"] = time.time()
-        tr("speech", "Речь распознана", None, words=len(transcript.split()), model=self.s.whisper_model, excerpt=transcript[:260], correction_cost=sub_cost or 0)
+
+        async def speech(w0: float, w1: float):
+            ls = await self.transcriber.lines(src, w0, w1, prompt=hint, allowed=allowed) if self.s.subtitles else []
+            return await correct_lines(self.http, self.s, ls, st0.title, ctx["topic"], ctx["glossary"])
+
+        no_judge = self.over_ai_budget(pid)
+        if no_judge:
+            log.warning("[%s] дневной лимит ИИ проекта исчерпан: клип #%d без оценки судьи", m.login, clip_id)
+        titles = [r["title"] for r in self.store.rows("SELECT title FROM viewer_clips WHERE clip_id = ?", clip_id)]
+        # Speech recognition is the heaviest step and most moments are rejected anyway: a video model watches first (it hears the sound too),
+        # and the precise recognition for subtitles runs only for the moments the judge lets through.
+        vid = None
+        video_first = bool(self.s.video_judge and not no_judge and self.s.openrouter_api_key and not row["manual"])
+        if video_first:
+            light = await self._light_copy(clip_id, src, trim, clip_dir)
+            vid = await safe_describe(self.http, self.s, light, ctx, st.display_name, st.title, "") if light else None
+            if vid:
+                tr("video", "Видео-разбор: журнал событий", None, model=vid["model"], cost=vid["cost"], events=vid["events"], state=vid["state"], caster=vid["caster"],
+                   gameplay_share=vid["gameplay_share"])
+            else:
+                tr("video", "Видео-разбор не получился, обычный порядок: сначала речь", "skip")
+                video_first = False
+        sub_cost = 0.0
+        if video_first:
+            t["video"] = time.time()
+            lines = [{"start": round(trim[0] + x["t"], 2), "end": round(trim[0] + x["t"] + 2.0, 2), "text": x["text"], "words": []} for x in vid["speech"]]
+            transcript = " ".join(x["text"] for x in vid["speech"])
+            tr("speech", "Речь по видео-разбору (точное распознавание только у прошедших судью)", None, words=len(transcript.split()), excerpt=transcript[:260])
+        else:
+            lines, sub_cost = await speech(*trim)
+            transcript = " ".join(ln["text"] for ln in lines)
+            t["transcribed"] = time.time()
+            tr("speech", "Речь распознана", None, words=len(transcript.split()), model=self.s.whisper_model, excerpt=transcript[:260], correction_cost=sub_cost or 0)
         if (self.s.subtitles and not row["manual"] and (row["source"] or "detector") != "crowd"
                 and len(transcript.split()) < cfg.min_speech_words):
             self.store.update(clip_id, status="expired", error=f"почти без речи ({len(transcript.split())} слов): не интересно без комментариев")
             tr("speech", "Почти без речи", "reject", words=len(transcript.split()), need_words=cfg.min_speech_words)
             await self._review_preview(clip_id, src, trim, clip_dir)
             return
-        st = ch.stream
-        meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
+        meta_task = None
+        if video_first:
+            meta = {k: clean(v) for k, v in fallback(st.display_name, transcript, ctx["topic"]).items()}
+        else:
+            meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
         edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "",
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
@@ -562,25 +593,12 @@ class App:
         if cfg.cold_open and hot:
             top = max(hot)[1]
             edit["teaser"] = [round(top - 1.0, 2), round(top + 2.0, 2)]
-        titles = [r["title"] for r in self.store.rows("SELECT title FROM viewer_clips WHERE clip_id = ?", clip_id)]
         safety = heuristic_safety(transcript, m.chat, titles)
-        no_judge = self.over_ai_budget(pid)
-        if no_judge:
-            log.warning("[%s] дневной лимит ИИ проекта исчерпан: клип #%d без оценки судьи", m.login, clip_id)
         judge_t0 = trim[0]
-        vid = None
-        if self.s.video_judge and not no_judge and self.s.openrouter_api_key:
-            light = await self._light_copy(clip_id, src, trim, clip_dir)
-            if light:
-                vid = await safe_describe(self.http, self.s, light, ctx, st.display_name, st.title, transcript)
-            if vid:
-                tr("video", "Видео-разбор: журнал событий", None, model=vid["model"], cost=vid["cost"], events=vid["events"], state=vid["state"], caster=vid["caster"],
-                   gameplay_share=vid["gameplay_share"])
-            else:
-                tr("video", "Видео-разбор не получился, судья смотрит кадры и речь", "skip")
         judge_task = None if no_judge else asyncio.create_task(
             safe_judge(self.http, self.s, src, trim[0], trim[1], st.display_name, st.title, lines, m.chat, titles, ctx=ctx, video=vid))
-        meta = await meta_task
+        if meta_task:
+            meta = await meta_task
         edit["overlay"] = meta["overlay"]
         verdict = await judge_task if judge_task else None
         t["judged"] = time.time()
@@ -592,6 +610,7 @@ class App:
         if verdict:
             safety = merge_safety(safety, verdict)
             meta = {**meta, **{k: verdict[k] for k in ("overlay", "title", "description") if verdict.get(k)}}
+            edit["overlay"] = meta["overlay"]
             if verdict.get("alt_titles"):
                 meta["alt_titles"] = verdict["alt_titles"]
             if ctx.get("want_context") and verdict.get("context"):
@@ -628,6 +647,20 @@ class App:
             tr("outcome", "Клип отсеян", "reject", reason=skip)
             await self._review_preview(clip_id, src, trim, clip_dir)
             return
+        if video_first:
+            w0, w1 = trim[0], trim[1]
+            if edit.get("teaser"):
+                w0, w1 = min(w0, edit["teaser"][0]), max(w1, edit["teaser"][1])
+            lines, sub_cost = await speech(max(w0, 0.0), w1)
+            transcript = " ".join(ln["text"] for ln in lines)
+            t["transcribed"] = time.time()
+            tr("speech", "Речь распознана для субтитров", None, words=len(transcript.split()), model=self.s.whisper_model, excerpt=transcript[:260], correction_cost=sub_cost or 0)
+            edit["subs_range"] = [round(max(w0, 0.0), 2), round(w1, 2)]
+            edit["mute"] = profanity_mutes(lines)
+            if sub_cost:
+                meta["cost_sub"] = sub_cost
+            safety = merge_safety(heuristic_safety(transcript, m.chat, titles), verdict) if verdict else heuristic_safety(transcript, m.chat, titles)
+            self.store.update(clip_id, edit=edit, subs=lines, safety=safety, transcript=transcript)
         t_render = time.time()
         async with self.render_sem:
             video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))

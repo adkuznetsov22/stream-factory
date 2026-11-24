@@ -20,8 +20,14 @@ rsync -az --delete \
   --exclude '.venv' --exclude 'data' --exclude '.env' --exclude '.env.*' --exclude 'node_modules' --exclude 'web/node_modules' \
   --exclude 'live_clipper/static/dist' --exclude '__pycache__' --exclude '.git' --exclude '*.pyc' \
   ./ "$HOST:$APP_DIR/"
-echo "→ сборка и запуск"
-ssh "$HOST" "cd $APP_DIR && $COMPOSE up -d --build"
+echo "→ сборка образа"
+ssh "$HOST" "cd $APP_DIR && $COMPOSE build"
+if [ -n "${LC_SMOKE_URL:-}" ] && [ -n "${LC_SMOKE_PASSWORD:-}" ]; then
+  echo "→ ждём, пока допишутся клипы в работе (до 4 минут): перезапуск выбрасывает моменты, которые собираются"
+  python3 deploy/drain.py || true
+fi
+echo "→ запуск"
+ssh "$HOST" "cd $APP_DIR && $COMPOSE up -d"
 echo "→ ожидание готовности"
 for i in $(seq 1 40); do
   state=$(ssh "$HOST" "cd $APP_DIR && docker inspect --format '{{.State.Health.Status}}' \$($COMPOSE ps -q clipper)" 2>/dev/null || echo starting)

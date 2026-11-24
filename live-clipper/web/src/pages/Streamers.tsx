@@ -60,7 +60,7 @@ export default function Streamers() {
               {(s.projects ?? []).length > 1 && <div className="mt-1 flex flex-wrap gap-1">{s.projects.map((p) => <Badge key={p.id} tone={p.list === "black" ? "err" : p.id === getProject() ? "accent" : undefined}>{p.name}{p.list === "black" ? " (чёрный)" : ""}</Badge>)}</div>}</div></div></td>
             <td>{s.live ? <div><Badge tone="err">● в эфире · {num(s.viewers)}</Badge><div className="mt-1 max-w-56 truncate text-xs text-muted">{s.title}</div></div> : <span className="text-xs text-muted">был {ago(s.last_live_at)}</span>}</td>
             <td className="text-xs">{s.stats.clips} клипов · {s.stats.published} опубл.{s.stats.avg_score != null && <div className="text-muted">средний балл {s.stats.avg_score}</div>}</td>
-            <td className="text-xs">{s.layout === "facecam" ? "вебка сверху" : s.layout === "full" ? "на весь экран" : s.layout === "blur" ? "размытый фон" : "по умолчанию"}
+            <td className="text-xs">{s.layout === "facecam" ? "вебка сверху" : s.layout === "full" ? "на весь экран" : s.layout === "blur" ? "размытый фон" : s.layout === "wide" ? "игра целиком" : "по умолчанию"}
               <div>{s.facecam ? <Badge tone="ok">вебка отмечена</Badge> : <Badge>вебка не отмечена</Badge>}</div></td>
             <td className="text-xs">×{s.sensitivity ?? 1}</td>
             <td className="pr-4"><div className="flex justify-end gap-1">
@@ -82,7 +82,7 @@ export default function Streamers() {
               onChange={(e) => setEdit({ ...edit, projects: e.target.checked ? [...(edit.projects ?? []), { id: p.id, name: p.name, list: "white" }] : (edit.projects ?? []).filter((x) => x.id !== p.id) })} />{p.name}<span className="text-xs text-muted">{p.game_name}</span></label>
               {cur && <Select className="w-36" value={cur.list} onChange={(e) => setEdit({ ...edit, projects: (edit.projects ?? []).map((x) => x.id === p.id ? { ...x, list: e.target.value } : x) })}><option value="white">пишем</option><option value="black">не пишем</option></Select>}</div>; })}</div></Field>
         <Field label="Раскладка ролика"><Select value={edit.layout ?? ""} onChange={(e) => setEdit({ ...edit, layout: e.target.value })}>
-          <option value="">как в настройках</option><option value="blur">геймплей по центру, размытый фон</option><option value="facecam" disabled={!edit.facecam}>вебка сверху (нужно отметить вебку)</option><option value="full">игра на весь экран</option></Select></Field>
+          <option value="">как в настройках</option><option value="blur">геймплей по центру, размытый фон</option><option value="wide">игра целиком, счёт и HUD видны</option><option value="facecam" disabled={!edit.facecam}>вебка сверху (нужно отметить вебку)</option><option value="full">игра на весь экран</option></Select></Field>
         <Field label={`Чувствительность ×${edit.sensitivity}`} hint="Выше 1 — клипов больше (для спокойных стримеров), ниже 1 — меньше (для стримеров с вечно орущим чатом).">
           <input type="range" min={0.3} max={3} step={0.1} value={edit.sensitivity} onChange={(e) => setEdit({ ...edit, sensitivity: +e.target.value })} className="w-full" /></Field>
         <Field label="Свои хэштеги" hint="Добавляются к общим хэштегам."><Tags value={edit.hashtags ?? []} onChange={(v) => setEdit({ ...edit, hashtags: v })} /></Field>

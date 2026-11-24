@@ -1626,7 +1626,8 @@ def test_video_log_reaches_the_judge():
         def raise_for_status(self): pass
         def json(self):
             return {"choices": [{"message": {"content": json.dumps({"events": [{"t": "3", "what": "убийство", "evidence": "лента убийств", "sure": "видно"}, {"t": "x"}, {"what": "эйс", "sure": "точно"}] + [{"t": i, "what": "e"} for i in range(30)],
-                                                                     "state": "5:3 Ancient", "caster": "кричит", "gameplay_share": 7})}}], "usage": {"cost": 0.004}}
+                                                                     "state": "5:3 Ancient", "caster": "кричит", "gameplay_share": 7,
+                                                                     "speech": [{"t": "2", "text": " вот это да "}, {"t": 1}, "мусор"] + [{"t": i, "text": "ф"} for i in range(40)]})}}], "usage": {"cost": 0.004}}
 
     class Client:
         sent = None
@@ -1641,7 +1642,11 @@ def test_video_log_reaches_the_judge():
         out = asyncio.run(video.describe(Client(), s, f, ctx, "Nick", "стрим", "речь"))
         assert len(out["events"]) == 12 and out["events"][0] == {"t": 3.0, "what": "убийство", "evidence": "лента убийств", "sure": "видно"}, out["events"][:2]
         assert out["events"][1]["sure"] == "догадка" and out["gameplay_share"] == 1.0 and out["cost"] == 0.004 and out["model"] == s.video_model
+        assert out["speech"][0] == {"t": 2.0, "text": "вот это да"} and len(out["speech"]) == 25, out["speech"][:2]
         content = Client.sent["messages"][0]["content"]
+        assert "распознанная отдельно" in content[0]["text"]
+        asyncio.run(video.describe(Client(), s, f, ctx, "Nick", "стрим", ""))
+        assert "запиши её сам" in Client.sent["messages"][0]["content"][0]["text"], "without a separate recognition the model transcribes by itself"
         assert content[1]["type"] == "video_url" and content[1]["video_url"]["url"].startswith("data:video/mp4;base64,"), "the clip itself goes to the model"
         assert asyncio.run(video.describe(Client(), Settings(openrouter_api_key=""), f, ctx, "N", "s", "")) is None
         # 2) the log lands in the judge's prompt, with the warning about unverified claims
@@ -1667,17 +1672,28 @@ def test_video_log_reaches_the_judge():
             return clip_dir / "src.ts", now - 40, 38.0
 
         async def no_black(src): return []
-        async def fake_lines(src, t0, t1, prompt="", allowed=None): return [{"start": t0 + 1, "end": t0 + 2, "text": "ну это вообще да невероятно просто", "words": []}]
+        recog = []
+
+        async def fake_lines(src, t0, t1, prompt="", allowed=None):
+            recog.append((t0, t1))
+            return [{"start": t0 + 1, "end": t0 + 2, "text": "ну это вообще да невероятно просто", "words": []}]
         async def fake_correct(client, s, lines, *args): return lines, 0.0
-        async def fake_meta(*args, **kw): return {"overlay": "Хук", "title": "З", "description": "О"}
+        async def fake_meta(*args, **kw): raise AssertionError("the judge writes the titles in the video-first order; no second LLM call")
+        verdicts = [{"virality": 20, "hook": 3, "title": "Т", "model": "m", "cost": 0.02, "safety": {}}]
 
         async def fake_judge(*args, **kw):
             seen["video"] = kw.get("video")
-            return {"virality": 20, "hook": 3, "title": "Т", "model": "m", "cost": 0.02, "safety": {}}
+            seen["lines"] = args[7]
+            return verdicts[0]
+
+        async def fake_render(s, clip_dir, spec, out="clip"):
+            (clip_dir / "clip.mp4").write_bytes(b"video")
+            seen["spec_lines"] = [ln["text"] for ln in spec.lines]
+            return clip_dir / "clip.mp4"
 
         async def fake_describe(client, s, light, *args):
             seen["light"] = light
-            return {**out}
+            return {**out, "speech": [{"t": 3.0, "text": "ну это вообще да невероятно просто"}, {"t": 6.0, "text": "смотрите что сейчас будет"}]}
 
         async def fake_light(clip_id, src, trim, clip_dir):
             p = clip_dir / "review.mp4"
@@ -1690,7 +1706,7 @@ def test_video_log_reaches_the_judge():
         a.transcriber.lines = fake_lines
         a.ensure_facecam = lambda *x: asyncio.sleep(0)
         a._light_copy = fake_light
-        app_mod.cut_source, app_mod.black_spans, app_mod.safe_judge = fake_cut, no_black, fake_judge
+        app_mod.cut_source, app_mod.black_spans, app_mod.safe_judge, app_mod.render_clip = fake_cut, no_black, fake_judge, fake_render
         app_mod.make_meta, app_mod.correct_lines, app_mod.safe_describe = fake_meta, fake_correct, fake_describe
         try:
             m = Moment("x", now - 10, now - 7, 9.0, now - 30, now - 5, [], {})
@@ -1698,11 +1714,26 @@ def test_video_log_reaches_the_judge():
             a.store.update(cid, project_id=a.default_project_id)
             asyncio.run(go(cid, m))
             c = a.store.clip(cid)
-            assert [e["stage"] for e in c["trace"]][:5] == ["cut", "speech", "video", "judge", "decision"], [e["stage"] for e in c["trace"]]
+            assert [e["stage"] for e in c["trace"]][:6] == ["cut", "video", "speech", "judge", "decision", "outcome"], [e["stage"] for e in c["trace"]]
             assert seen["video"]["events"][0]["what"] == "убийство" and seen["light"].name == "review.mp4"
             assert c["meta"]["cost_video"] == 0.004, c["meta"]
             vt = next(e for e in c["trace"] if e["stage"] == "video")["detail"]
             assert vt["state"] == "5:3 Ancient" and len(vt["events"]) == 12
+            assert recog == [], "a rejected moment never reaches the heavy speech recognition"
+            assert [ln["text"] for ln in seen["lines"]][0] == "ну это вообще да невероятно просто" and seen["lines"][0]["start"] > 0, "the judge reads the speech from the video log"
+            assert c["status"] == "expired" and "слабый клип" in c["error"]
+            # a strong verdict: only now the precise recognition runs, and the subtitles come from it
+            verdicts[0] = {"virality": 70, "hook": 8, "title": "Т2", "overlay": "Хук2", "description": "Описание", "model": "m", "cost": 0.02, "safety": {}}
+            cid2 = a.store.add("x", m.start, m.end, 9.0)
+            a.store.update(cid2, project_id=a.default_project_id)
+            asyncio.run(go(cid2, m))
+            c2 = a.store.clip(cid2)
+            assert c2["status"] == "ready", (c2["status"], c2["error"])
+            assert len(recog) == 1, recog
+            stages = [e["stage"] for e in c2["trace"]]
+            assert stages[:8] == ["cut", "video", "speech", "judge", "decision", "speech", "render", "outcome"], stages
+            assert c2["subs"][0]["text"] == "ну это вообще да невероятно просто" and seen["spec_lines"] == ["ну это вообще да невероятно просто"]
+            assert c2["meta"]["title"] == "Т2" and c2["edit"]["overlay"] == "Хук2", (c2["meta"], c2["edit"])
         finally:
             for k, v in saved.items():
                 setattr(app_mod, k, v)
@@ -1710,3 +1741,37 @@ def test_video_log_reaches_the_judge():
 
 
 test_video_log_reaches_the_judge()
+
+
+def test_digest_drain_and_layout_fixes():
+    import time
+    from live_clipper import render as R
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        pid = a.default_project_id
+        for status, err in (("ready", None), ("published", None), ("expired", "слабый сигнал детектора: 4.0 ниже 8.0"), ("expired", "слабый клип: оценка судьи 20 ниже порога 40"),
+                            ("expired", "сборку прервал перезапуск сервиса, момент потерян"), ("error", "boom")):
+            i = a.store.add("x", 0, 1, 5.0)
+            a.store.update(i, project_id=pid, status=status, error=err)
+        text = c.get("/api/digest?hours=24").json()["text"]
+        assert "моментов 6" in text and "дошли до готового 2" in text and "ошибок 1" in text and "слабый сигнал детектора 1" in text and "перезапуск сервиса 1" in text, text
+        busy = a.store.add("x", 0, 1, 5.0)
+        a.store.update(busy, status="rendering")
+        assert c.get("/api/drain").json()["busy"] == 1
+        a.store.update(busy, status="ready")
+        assert c.get("/api/drain").json()["busy"] == 0
+        # the plaque of three lines stays above the channel credit; the wide layout keeps the whole broadcast frame
+        spec = lambda lay: R.RenderSpec(trim_start=0, trim_end=20, overlay="Очень длинный текст плашки на три строки для проверки наезда", credit="twitch.tv/x", layout=lay,
+                                        facecam=[0.0, 0.0, 0.3, 0.3])
+        import re
+        vf, _ = R._video_filter(Settings(), spec("facecam"), Path(tmp))
+        y = int(re.search(r"title.txt:fontsize=(\d+).*?y=(\d+):enable", vf).group(2)), int(re.search(r"title.txt:fontsize=(\d+)", vf).group(1))
+        assert y[0] + 3 * (y[1] + 12) + 52 <= 1920 - 150 - 10, y
+        vf, _ = R._video_filter(Settings(), spec("wide"), Path(tmp))
+        assert "scale=1080:-2[fg]" in vf and "overlay=0:(H-h)/2[base]" in vf
+        assert "wide" in R.LAYOUTS
+        print("ok: digest, drain, plaque above credit, wide layout")
+
+
+test_digest_drain_and_layout_fixes()

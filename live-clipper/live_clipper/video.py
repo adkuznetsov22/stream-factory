@@ -17,18 +17,19 @@ log = logging.getLogger(__name__)
 
 PROMPT = """Ты видишь и слышишь фрагмент трансляции по теме «{topic}» (стример: {name}, название стрима: «{stream_title}»).
 Что в этом проекте считается сильным моментом: {moments}.{glossary}{knowledge}
-Речь стримера, распознанная отдельно (может содержать ошибки): {speech}
+{speech_line}
 
 Составь журнал событий: только то, что реально видно на экране и слышно в звуке. Верни строго JSON:
 {{"events": [{{"t": секунда_от_начала, "what": "что произошло в игре или на экране", "evidence": "чем это подтверждается: панель игроков, счёт, лента убийств, голос комментатора", "sure": "видно" | "слышно" | "догадка"}}],
  "state": "счёт, карта, стадия раунда, кто с кем играет, если видно; иначе пустая строка",
+ "speech": [{{"t": секунда, "text": "дословная фраза, которую реально слышно"}}],
  "caster": "как звучит комментатор или стример: спокойно, оживлён, кричит, смеётся",
  "gameplay_share": доля фрагмента, где идёт настоящая игра, число от 0 до 1}}
 
 Правила:
 - Не называй эйс, клатч, 1vX, овертайм или решающий раунд, если это не видно явно по панели игроков и счёту. Вместо этого пиши «несколько убийств подряд» и чьей командой. Если сомневаешься, ставь «догадка».
 - Если в кадре разговор, студия, пауза, выбор карт, реклама или интерфейс без игры, так и пиши, не придумывай события.
-- Событий не больше 12, самые важные, по порядку времени."""
+- Событий не больше 12, самые важные, по порядку времени. В speech не больше 25 фраз; если речи нет, пустой список."""
 
 
 def _clean(out: dict) -> dict:
@@ -41,11 +42,18 @@ def _clean(out: dict) -> dict:
                            "sure": e.get("sure") if e.get("sure") in ("видно", "слышно", "догадка") else "догадка"})
         except (TypeError, ValueError, AttributeError):
             continue
+    speech = []
+    for x in out.get("speech") if isinstance(out.get("speech"), list) else []:
+        try:
+            if len(speech) < 25 and str(x.get("text", "")).strip():
+                speech.append({"t": round(float(x.get("t", 0)), 1), "text": str(x["text"]).strip()[:300]})
+        except (TypeError, ValueError, AttributeError):
+            continue
     try:
         share = max(0.0, min(float(out.get("gameplay_share", 0)), 1.0))
     except (TypeError, ValueError):
         share = None
-    return {"events": events, "state": str(out.get("state") or "")[:200], "caster": str(out.get("caster") or "")[:160], "gameplay_share": share}
+    return {"events": events, "speech": speech, "state": str(out.get("state") or "")[:200], "caster": str(out.get("caster") or "")[:160], "gameplay_share": share}
 
 
 async def describe(client: httpx.AsyncClient, s: Settings, video: Path, ctx: dict, name: str, stream_title: str, speech: str) -> dict | None:
@@ -53,7 +61,9 @@ async def describe(client: httpx.AsyncClient, s: Settings, video: Path, ctx: dic
     if not s.openrouter_api_key or not video.exists():
         return None
     prompt = PROMPT.format(
-        topic=ctx["topic"], name=name, stream_title=stream_title or "", moments=ctx["moments"], speech=speech[:1500] or "(речи нет)",
+        topic=ctx["topic"], name=name, stream_title=stream_title or "", moments=ctx["moments"],
+        speech_line=(f"Речь стримера, распознанная отдельно (может содержать ошибки): {speech[:1500]}" if speech.strip()
+                     else "Речь отдельно не распознавалась: запиши её сам в поле speech."),
         glossary=f"\nИмена, команды и термины: {ctx['glossary'][:1200]}." if ctx.get("glossary") else "",
         knowledge=f"\nФакты о теме:\n{ctx['knowledge'][:2500]}\n" if ctx.get("knowledge") else "")
     data = base64.b64encode(video.read_bytes()).decode()

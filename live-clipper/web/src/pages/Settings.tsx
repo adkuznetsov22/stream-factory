@@ -40,7 +40,7 @@ export default function SettingsPage() {
       <Card><CardHeader title="Ролик" />
         <div className="space-y-4 p-4">
           <Field label="Раскладка по умолчанию" hint="Для стримеров с отмеченной вебкой можно выбрать «вебка сверху» в их профиле."><Select value={f.layout} onChange={(e) => set("layout")(e.target.value)}>
-            <option value="blur">геймплей по центру, размытый фон</option><option value="full">игра на весь экран</option><option value="facecam">вебка сверху, игра снизу</option></Select></Field>
+            <option value="blur">геймплей по центру, размытый фон</option><option value="full">игра на весь экран</option><option value="wide">игра целиком, счёт и HUD видны</option><option value="facecam">вебка сверху, игра снизу</option></Select></Field>
           <div><Toggle checked={f.subtitles} onChange={set("subtitles")} label="Субтитры по речи стримера" /></div>
           <div><Toggle checked={f.mask_subtitles} onChange={set("mask_subtitles")} label="Скрывать мат в субтитрах (б***)" /></div>
           <div><Toggle checked={f.cold_open} onChange={set("cold_open")} label="Холодный старт: первые 3 секунды — кульминация" /></div>
