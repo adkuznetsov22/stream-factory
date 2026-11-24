@@ -24,7 +24,12 @@ class LiveStream:
 
 async def gql(client: httpx.AsyncClient, query: str) -> dict:
     for attempt in (0, 1):
-        r = await client.post(GQL_URL, headers={"Client-Id": CLIENT_ID}, json={"query": query}, timeout=15)
+        try:
+            r = await client.post(GQL_URL, headers={"Client-Id": CLIENT_ID}, json={"query": query}, timeout=25)
+        except httpx.TimeoutException:
+            if attempt == 0:   # the box is busy and the answer came late: one more try
+                continue
+            raise
         r.raise_for_status()
         body = r.json()
         if body.get("errors"):
