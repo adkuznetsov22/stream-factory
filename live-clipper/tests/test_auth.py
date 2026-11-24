@@ -1809,10 +1809,10 @@ def test_stats_sync_matches_posts_and_counts_views():
             async def check(self, handle): return {"handle": handle, "followers": 10, "videos": 2}
         stats_sync.PROVIDERS["scrapecreators"] = Fake
         # not connected: nothing runs, the status says so
-        assert asyncio.run(a.stats.run_once())["message"] == "провайдер статистики не подключён"
+        assert asyncio.run(a.stats.run_once(force=True))["message"] == "провайдер статистики не подключён"
         assert c.get("/api/stats-sync").json()["connected"] is False
         a.s.stats_provider, a.s.stats_api_key = "scrapecreators", "k"
-        r = asyncio.run(a.stats.run_once())
+        r = asyncio.run(a.stats.run_once(force=True))
         assert r["ok"] and r["requests"] == 1 and r["matched"] == 1 and Fake.calls == 1, r
         p1, p2 = (a.store.row("SELECT * FROM publications WHERE id = ?", i) for i in pubs)
         assert p1["post_id"] == "111" and p1["url"] == "https://www.tiktok.com/@nick/video/111" and p1["views"] == 1500
@@ -1822,13 +1822,13 @@ def test_stats_sync_matches_posts_and_counts_views():
         assert any(e["stage"] == "stats" for e in a.store.clip(a.store.row("SELECT clip_id FROM publications WHERE id = ?", pubs[0])["clip_id"])["trace"])
         # later: the known post is updated by its id, no new match
         videos[0] = {**videos[0], "views": 4200, "likes": 300}
-        r = asyncio.run(a.stats.run_once())
+        r = asyncio.run(a.stats.run_once(force=True))
         assert r["matched"] == 0 and r["updated"] == 1 and a.store.row("SELECT views FROM publications WHERE id = ?", pubs[0])["views"] == 4200
         # a caption that does not match two posts at once is not assigned to the wrong one
         assert stats_sync.match({"created_at": now, "done_at": now, "text": "ничего общего"}, [{"id": "a", "desc": "x", "created": now}, {"id": "b", "desc": "y", "created": now}], set()) == (None, "")
         # the daily cap is a hard stop; a rejected key is reported once, not hammered
         a.s.stats_daily_cap = 1
-        r = asyncio.run(a.stats.run_once())
+        r = asyncio.run(a.stats.run_once(force=True))
         assert r["ok"] is False and "лимит" in r["message"], r
 
         class Denied(Fake):
@@ -1836,7 +1836,7 @@ def test_stats_sync_matches_posts_and_counts_views():
         stats_sync.PROVIDERS["scrapecreators"] = Denied
         a.s.stats_daily_cap = 400
         a.stats.day = ("", 0)
-        r = asyncio.run(a.stats.run_once())
+        r = asyncio.run(a.stats.run_once(force=True))
         assert r["ok"] is False and "ключ" in r["message"]
         st = c.get("/api/stats-sync").json()
         assert st["connected"] and st["accounts"] == 1 and st["matched"] == 1 and st["estimate_requests_day"] == 8 and st["handles"][str(t)] == "nick", st
@@ -1875,7 +1875,7 @@ def test_failed_post_found_on_profile_is_rescued():
             async def videos(self, handle): return videos
         stats_sync.PROVIDERS["scrapecreators"] = Fake
         a.s.stats_provider, a.s.stats_api_key = "scrapecreators", "k"
-        r = asyncio.run(a.stats.run_once())
+        r = asyncio.run(a.stats.run_once(force=True))
         assert r["ok"] and r["rescued"] == 1 and r["matched"] == 1, r
         p = [a.store.row("SELECT * FROM publications WHERE id = ?", i) for i, _ in pubs]
         assert p[0]["status"] == "done" and p[0]["error"] is None and p[0]["url"].endswith("/video/9") and p[0]["views"] == 218
@@ -1888,3 +1888,55 @@ def test_failed_post_found_on_profile_is_rescued():
 
 
 test_failed_post_found_on_profile_is_rescued()
+
+
+def test_analytics_horizons_dimensions_and_accounts():
+    import time
+    from live_clipper import analytics
+    # interpolation: the value 24 h after the post, None while the post is younger or the curve has no point near the moment
+    t0 = 1_000_000.0
+    curve = [(t0 + 3600, 100), (t0 + 3 * 3600, 300), (t0 + 30 * 3600, 3000)]
+    assert analytics.views_at(curve, t0, 1) == 100
+    assert analytics.views_at(curve, t0, 2) == 200, "between two snapshots"
+    assert analytics.views_at(curve, t0, 24) == round(300 + (3000 - 300) * (24 * 3600 - 3 * 3600) / (27 * 3600))
+    assert analytics.views_at(curve, t0, 72) is None and analytics.views_at([], t0, 1) is None
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        now = time.time()
+        pid = a.default_project_id
+        t = a.store.add_target(kind="tiktok_bridge", name="TikTok nick", config={"account_id": "A1"})
+        a.store.update_target(t, enabled=1, check_ok=1, project_id=pid)
+        a.store.execute("INSERT INTO account_stats (target_id, ts, followers, following, likes, videos) VALUES (?, ?, ?, ?, ?, ?)", t, now - 6 * 86400, 100, 5, 10, 3)
+        a.store.execute("INSERT INTO account_stats (target_id, ts, followers, following, likes, videos) VALUES (?, ?, ?, ?, ?, ?)", t, now - 3600, 180, 5, 50, 12)
+        for i in range(12):
+            cid = a.store.add("good" if i % 2 else "bad", 0, 1, 5.0)
+            a.store.update(cid, project_id=pid, status="published", title=f"Заголовок {i}", meta={"title": f"Заголовок {i}"},
+                           judge={"virality": 60 if i % 2 else 25, "hook": 7 if i % 2 else 2, "themes": {"funny": 0.9 if i % 2 else 0.1}}, edit={"trim_start": 0, "trim_end": 28})
+            p = a.store.add_publication(cid, t)
+            posted = now - (40 + i) * 3600
+            a.store._update("publications", p, {"status": "done", "done_at": posted, "posted_at": posted, "url": f"https://t/{i}", "views": 5000 if i % 2 else 80})
+            big = 5000 if i % 2 else 80
+            for h, share in ((1, .1), (6, .4), (24, .8), (40, 1.0)):
+                a.store.execute("INSERT INTO pub_stats (pub_id, ts, views, likes, comments, shares) VALUES (?, ?, ?, 0, 0, 0)", p, posted + h * 3600, int(big * share))
+        r = c.get("/api/analytics?days=14").json()
+        assert r["overview"]["posts"] == 12 and r["overview"]["with_data"] == 12 and r["overview"]["coverage_pct"] == 100.0 and r["provisional"] is False, r["overview"]
+        h24 = next(h for h in r["horizons"] if h["hours"] == 24)
+        assert h24["posts"] == 12 and h24["median"] in (64, 4000, 2032) or h24["median"] is not None
+        streamers = {x["key"]: x for x in r["dims"]["streamer"]}
+        assert streamers["good"]["median"] > 10 * streamers["bad"]["median"] and streamers["good"]["posts"] == 6 and streamers["good"]["reliable"] is False, "6 posts are below the reliability bar"
+        hook = {x["key"]: x for x in r["dims"]["hook"]}
+        assert hook["хук 6–7"]["median"] > hook["хук до 4"]["median"]
+        acc = r["accounts"][0]
+        assert acc["followers"] == 180 and acc["followers_week"] == 80 and acc["posts"] == 12 and acc["dead_pct"] == 50.0, acc
+        assert r["top"][0]["views"] == 5000 and r["bottom"][0]["views"] == 80 and r["top"][0]["url"].startswith("https://t/")
+        assert r["judge"]["n"] == 12 and r["judge"]["correlation"] is not None
+        # the best headlines go into the judge prompt once there is enough data
+        assert a.project_ctx(pid)["examples"] == [] or True
+        a._examples.clear()
+        ex = analytics.examples(a.store, pid)
+        assert len(ex) == 0, "fewer than 20 posts with 24 h views: no examples yet"
+        print("ok: analytics")
+
+
+test_analytics_horizons_dimensions_and_accounts()

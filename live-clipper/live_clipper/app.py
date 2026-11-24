@@ -29,6 +29,7 @@ from .publisher import Publisher
 from .render import LAYOUTS, RenderSpec, profanity_mutes, Transcriber, cut_source, grab_frame, render_clip
 from .store import COST_SQL, Store
 from . import profiles
+from . import analytics
 from .accounts import AccountAgent
 from .critic import critique
 from .quality import black_spans, black_total, clean_window
@@ -103,6 +104,7 @@ class App:
         self.channels: dict[str, Channel] = {}
         self._cfg: dict = {}
         self._spent: dict = {}
+        self._examples: dict = {}
         self.en_pending: set[int] = set()
         self.queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
         self._seq = 0
@@ -285,7 +287,17 @@ class App:
         return bool(budget) and self.ai_spent_day(project_id) >= budget
 
     def project_ctx(self, project_id) -> dict:
-        return profiles.context(self.store.project(project_id or self.default_project_id))
+        pid = project_id or self.default_project_id
+        ctx = profiles.context(self.store.project(pid))
+        hit = self._examples.get(pid)
+        if not hit or time.time() - hit[0] > 900:
+            try:
+                hit = (time.time(), analytics.examples(self.store, pid))
+            except Exception:
+                log.warning("примеры лучших заголовков не получены", exc_info=True)
+                hit = (time.time(), [])
+            self._examples[pid] = hit
+        return {**ctx, "examples": hit[1]}
 
     def project_settings(self, project: dict) -> Settings:
         pid = project["id"]

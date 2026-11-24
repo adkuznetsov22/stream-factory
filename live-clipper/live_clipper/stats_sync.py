@@ -46,7 +46,8 @@ class ScrapeCreators:
         body = await self._get("/v1/tiktok/profile", handle=handle.lstrip("@"))
         user = body.get("user") or {}
         stats = body.get("stats") or body.get("statsV2") or {}
-        return {"handle": user.get("uniqueId") or handle, "followers": int(stats.get("followerCount") or 0), "videos": int(stats.get("videoCount") or 0)}
+        return {"handle": user.get("uniqueId") or handle, "followers": int(stats.get("followerCount") or 0), "videos": int(stats.get("videoCount") or 0),
+                "following": int(stats.get("followingCount") or 0), "likes": int(stats.get("heartCount") or stats.get("heart") or 0)}
 
     async def videos(self, handle: str) -> list[dict]:
         body = await self._get("/v3/tiktok/profile/videos", handle=handle.lstrip("@"), sort_by="latest")
@@ -89,6 +90,7 @@ class StatsSync:
         self.app = app
         self.last: dict = {"at": None, "ok": None, "message": "ещё не запускалась", "requests": 0, "matched": 0, "updated": 0}
         self.day = ("", 0)
+        self.polled: dict[int, float] = {}
 
     def provider(self):
         s = self.app.s
@@ -150,7 +152,7 @@ class StatsSync:
                         self._rescue(target, pub, v, how)
                     else:
                         store.add_trace(pub["clip_id"], "stats", f"Пост найден в TikTok: {target['name']}", "ok", url=v["url"], how=how, post=v["id"])
-                    store._update("publications", pub["id"], {"post_id": v["id"], "url": v["url"]})
+                    store._update("publications", pub["id"], {"post_id": v["id"], "url": v["url"], "posted_at": v["created"] or None})
             if v:
                 store._update("publications", pub["id"], {"views": v["views"], "views_at": time.time()})
                 store.snapshot(pub["id"], v["views"], v["likes"], v["comments"], v["shares"])
@@ -162,7 +164,7 @@ class StatsSync:
     def _rescue(self, target: dict, pub: dict, v: dict, how: str):
         """DeadSouls can report 'failed' for a post that did go out (it cannot confirm the Publish button): the public profile is the truth."""
         st = self.app.store
-        st._update("publications", pub["id"], {"status": "done", "error": None, "done_at": v["created"]})
+        st._update("publications", pub["id"], {"status": "done", "error": None, "done_at": v["created"], "posted_at": v["created"] or None})
         st.update(pub["clip_id"], status="published")
         st.add_trace(pub["clip_id"], "publish", f"DeadSouls сообщил об ошибке, но пост найден в TikTok: {target['name']}", "ok", url=v["url"], how=how, was=pub.get("error"))
         self.app.publisher.note_outcome(target["id"], True)
@@ -176,25 +178,62 @@ class StatsSync:
                 self.app.store.update_target(t["id"], acct_state="ready")
                 self.app.account_agent.event(t["id"], "state", "Автопауза снята: посты, которые DeadSouls счёл ошибочными, найдены в TikTok", True)
 
-    async def run_once(self) -> dict:
+    def due(self, target: dict) -> bool:
+        """Fresh posts are watched closely (the first hours decide the reach), old ones rarely: that is what keeps the bill small."""
+        pubs = self._pubs(target)
+        if not pubs:
+            return False
+        now = time.time()
+        age_h = (now - max((p.get("posted_at") or p.get("done_at") or p.get("created_at") or 0) for p in pubs)) / 3600
+        base = max(self.app.s.stats_interval_min, 15)
+        gap = min(base, 60) if age_h < 3 else base if age_h < 24 else base * 2 if age_h < 72 else base * 8
+        return now - self.polled.get(target["id"], 0) >= gap * 60 - 30
+
+    async def refresh_accounts(self, p, targets: list[dict]) -> int:
+        """Followers, following, likes and video count of every account, about once a day: the growth curve of the account itself."""
+        n = 0
+        for t in targets:
+            last = self.app.store.row("SELECT ts FROM account_stats WHERE target_id = ? ORDER BY ts DESC LIMIT 1", t["id"])
+            if last and time.time() - last["ts"] < 20 * 3600 or self.used_today() >= self.app.s.stats_daily_cap:
+                continue
+            try:
+                self._count()
+                r = await p.check(self.handle(t))
+                self.app.store.execute("INSERT INTO account_stats (target_id, ts, followers, following, likes, videos) VALUES (?, ?, ?, ?, ?, ?)",
+                                       t["id"], time.time(), r["followers"], r.get("following"), r.get("likes"), r["videos"])
+                n += 1
+            except PermissionError:
+                raise
+            except Exception as e:
+                log.warning("профиль %s не получен: %s", t["name"], str(e)[:120])
+        return n
+
+    async def run_once(self, force: bool = False) -> dict:
         s = self.app.s
         if not (s.stats_provider and s.stats_api_key):
             self.last = {**self.last, "ok": None, "message": "провайдер статистики не подключён"}
             return self.last
-        tot = {"requests": 0, "matched": 0, "updated": 0, "rescued": 0}
+        tot = {"requests": 0, "matched": 0, "updated": 0, "rescued": 0, "accounts": 0}
         errors = []
-        for t in self.app.store.targets(enabled_only=True):
-            if t["kind"] != "tiktok_bridge":
+        targets = [t for t in self.app.store.targets(enabled_only=True) if t["kind"] == "tiktok_bridge"]
+        for t in targets:
+            if not (force or self.due(t)):
                 continue
             try:
                 r = await self.sync_target(t)
-                for k in tot:
+                self.polled[t["id"]] = time.time()
+                for k in ("requests", "matched", "updated", "rescued"):
                     tot[k] += r[k]
             except PermissionError as e:
                 errors.append(str(e))
                 break
             except Exception as e:
                 errors.append(f"{t['name']}: {str(e)[:120]}")
+        if not errors:
+            try:
+                tot["accounts"] = await self.refresh_accounts(self.provider(), targets)
+            except PermissionError as e:
+                errors.append(str(e))
         self.last = {"at": time.time(), "ok": not errors, "message": "; ".join(errors[:3]) or "готово", **tot}
         if errors:
             self.app.monitor.alert("stats", f"Статистика TikTok: {errors[0]}", every=6 * 3600)
@@ -202,7 +241,7 @@ class StatsSync:
 
     async def loop(self):
         while True:
-            await asyncio.sleep(max(self.app.s.stats_interval_min, 15) * 60)
+            await asyncio.sleep(10 * 60)
             try:
                 await self.run_once()
             except Exception:

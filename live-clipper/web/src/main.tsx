@@ -1,7 +1,7 @@
 import { StrictMode, Suspense, lazy, useEffect, useState, createContext, useContext } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
-import { Activity, BarChart3, Brain as BrainIcon, Clapperboard, Gauge, HeartPulse, KeyRound, Layers, LogOut, UserCog, Pause, Play, Radio, Send, Settings2, Share2, Users } from "lucide-react";
+import { Activity, BarChart3, LineChart, Brain as BrainIcon, Clapperboard, Gauge, HeartPulse, KeyRound, Layers, LogOut, UserCog, Pause, Play, Radio, Send, Settings2, Share2, Users } from "lucide-react";
 import "./index.css";
 import { api, getProject, prefetch, useApi, onUnauthorized, scopeStatus, setProject, useStatus, type Status } from "./api";
 import { Button, Card, Dot, Input, Select, ToastProvider, cx, useAction } from "./ui";
@@ -9,6 +9,7 @@ const Overview = lazyPage(() => import("./pages/Overview"));
 const Live = lazyPage(() => import("./pages/Live"));
 const Clips = lazyPage(() => import("./pages/Clips"));
 const Publications = lazyPage(() => import("./pages/Publications"));
+const Analytics = lazyPage(() => import("./pages/Analytics"));
 const Targets = lazyPage(() => import("./pages/Targets"));
 const Streamers = lazyPage(() => import("./pages/Streamers"));
 const SettingsPage = lazyPage(() => import("./pages/Settings"));
@@ -43,6 +44,7 @@ const NAV: { to: string; label: string; icon: any; owner?: boolean; badge?: (s: 
   { to: "/brain", label: "Мозг", icon: BrainIcon, owner: true },
   { to: "/clips", label: "Клипы", icon: Clapperboard, badge: (s: Status) => s.pending_review },
   { to: "/publications", label: "Публикации", icon: Send },
+  { to: "/analytics", label: "Аналитика", icon: LineChart },
   { to: "/stats", label: "Статистика", icon: BarChart3 },
   { to: "/accounts", label: "Аккаунты", icon: Users, owner: true },
   { to: "/targets", label: "Площадки", icon: Share2, owner: true, badge: (s: Status) => s.targets.filter((t) => t.enabled && t.check_ok === 0).length || 0 },
@@ -115,6 +117,7 @@ function Shell() {
             <Route path="/streamers" element={<Streamers />} />
             <Route path="/projects" element={isOwner ? <Projects /> : <Navigate to="/" replace />} />
             <Route path="/team" element={isOwner ? <Team /> : <Navigate to="/" replace />} />
+            <Route path="/analytics" element={<Analytics />} />
             <Route path="/stats" element={<Stats />} />
             <Route path="/accounts" element={isOwner ? <Accounts /> : <Navigate to="/" replace />} />
             <Route path="/settings" element={isOwner ? <SettingsPage /> : <Navigate to="/" replace />} />

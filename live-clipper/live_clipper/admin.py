@@ -18,6 +18,7 @@ from .accounts import AUTONOMY
 from .auth import ROLES, SESSION_DAYS, hash_password, make_token, parse_token, verify_password
 from .config import EDITABLE, SECRET_FIELDS
 from .publish import CAPTIONS, CHECKS, FIELDS, TESTS
+from . import analytics
 from .render import LAYOUTS
 from .store import COST_SQL
 from .titles import make_meta
@@ -825,6 +826,12 @@ def create_api(app: "App") -> FastAPI:
             store.execute(f"UPDATE clips SET status = ? WHERE id IN ({q})", "rejected" if action == "reject" else "expired", *ids)
         return {"count": len(ids), "dry_run": bool(body.get("dry_run")), "of": len(rows)}
 
+    @api.get("/api/analytics")
+    def analytics_api(days: int = 14, project: int = 0):
+        out = analytics.build(store, max(1, min(days, 90)), project)
+        out["source"] = {"provider": app.s.stats_provider or "", "connected": bool(app.s.stats_provider and app.s.stats_api_key), "last": app.stats.last}
+        return out
+
     @api.get("/api/stats-sync")
     async def stats_sync_status():
         """The external statistics provider: connected or not, what it follows, what it costs, when it last ran."""
@@ -845,7 +852,7 @@ def create_api(app: "App") -> FastAPI:
 
     @api.post("/api/stats-sync/run")
     async def stats_sync_run():
-        return await app.stats.run_once()
+        return await app.stats.run_once(force=True)
 
     @api.get("/api/digest")
     async def digest(hours: float = 24):

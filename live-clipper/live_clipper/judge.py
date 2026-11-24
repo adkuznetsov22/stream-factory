@@ -27,7 +27,7 @@ PROMPT = """Ты — редактор вирусных Shorts/Reels/Клипов
 Чат в момент пика (выборка):
 {chat}
 {video_log}
-Что в этом проекте считается сильным моментом: {moments}.{glossary}{judge_notes}{knowledge}
+Что в этом проекте считается сильным моментом: {moments}.{glossary}{judge_notes}{knowledge}{examples}
 Оцени строго и честно. Большинство кандидатов — проходные (виральность 20–50). 80+ только если момент реально
 могли бы переслать друзьям: есть завязка и развязка, понятно без контекста стрима, сильная реакция или неожиданность.
 
@@ -90,6 +90,7 @@ def _json(text: str) -> dict:
 def build_prompt(n_frames: int, seconds: float, name: str, stream_title: str, viewer_titles: list[str], speech: str, chat: list[str], ctx: dict, video_log: str = "") -> str:
     return PROMPT.format(
         video_log=video_log,
+        examples=(f"\n\nЗаголовки, которые лучше всего зашли именно в этом проекте (по реальным просмотрам; ориентир по стилю, не копируй дословно): " + "; ".join(f"«{x}»" for x in ctx["examples"]) + "\n") if ctx.get("examples") else "",
         n=n_frames, step=seconds / max(n_frames, 1), name=name, stream_title=stream_title or "",
         viewer=f"\nЗрители уже нарезали этот момент на Twitch: {'; '.join(viewer_titles)}" if viewer_titles else "",
         speech=speech[:3000], chat="\n".join(chat[-40:])[:2500] or "(нет)",

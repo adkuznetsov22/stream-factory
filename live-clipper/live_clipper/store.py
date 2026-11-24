@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS acct_events (
 CREATE INDEX IF NOT EXISTS acct_events_target ON acct_events (target_id, ts);
 CREATE TABLE IF NOT EXISTS pub_stats (pub_id INTEGER, ts REAL, views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER);
 CREATE INDEX IF NOT EXISTS pub_stats_pub ON pub_stats (pub_id, ts);
+CREATE TABLE IF NOT EXISTS account_stats (target_id INTEGER, ts REAL, followers INTEGER, following INTEGER, likes INTEGER, videos INTEGER);
+CREATE INDEX IF NOT EXISTS account_stats_t ON account_stats (target_id, ts);
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY, name TEXT, game_name TEXT, language TEXT DEFAULT 'RU', min_viewers INTEGER DEFAULT 5000,
     max_streams INTEGER DEFAULT 8, auto_discover INTEGER DEFAULT 1, created_at REAL);
@@ -60,7 +62,7 @@ COLUMNS = {
                 "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT", "lang": "TEXT DEFAULT 'ru'"},
     "streamers": {"project_id": "INTEGER"},
     "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL", "client_name": "TEXT", "report_token": "TEXT"},
-    "publications": {"post_id": "TEXT", "remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
+    "publications": {"posted_at": "REAL", "post_id": "TEXT", "remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }
 INDEXES = [
     "CREATE INDEX IF NOT EXISTS clips_status_created ON clips (status, created_at)",
