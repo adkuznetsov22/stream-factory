@@ -574,7 +574,7 @@ class App:
         verdict = await judge_task if judge_task else None
         t["judged"] = time.time()
         if verdict:
-            tr("judge", "Судья оценил фрагмент", None, **{k: verdict.get(k) for k in ("model", "cost", "virality", "hook", "payoff", "standalone", "themes", "pros", "cons", "why", "hook_at", "trim", "title", "overlay")},
+            tr("judge", "Судья оценил фрагмент", None, **{k: verdict.get(k) for k in ("model", "cost", "virality", "hook", "payoff", "standalone", "themes", "pros", "cons", "why", "hook_at", "trim", "overlay")}, clip_title=verdict.get("title"),
                safety={c: i.get("level") for c, i in (verdict.get("safety") or {}).items() if (i or {}).get("level")})
         else:
             tr("judge", "Судья не вызывался" if no_judge else "Судья не ответил", "skip", reason="дневной лимит ИИ проекта" if no_judge else "ошибка запроса к ИИ")

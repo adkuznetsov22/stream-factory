@@ -1524,3 +1524,88 @@ def test_decision_trace_labels_and_calibration():
 
 
 test_decision_trace_labels_and_calibration()
+
+
+def test_process_writes_decision_trace():
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from live_clipper.detector import Moment
+    from live_clipper.ingest import Segment
+    from live_clipper.twitch import LiveStream
+    with tempfile.TemporaryDirectory() as tmp:
+        a, _ = make(tmp)
+        now = time.time()
+        seg = Segment(Path(tmp) / "s0.ts", now - 40, now - 2)
+        seg.path.write_bytes(b"x")
+        rec = SimpleNamespace(latest_wall=now, range=lambda t0, t1: [seg], segments=[seg])
+        st = LiveStream("x", "X", "1", 5000, "Counter-Strike", "матч", None)
+        a.channels["x"] = SimpleNamespace(stream=st, recorder=rec, project_id=a.default_project_id, project_ids=[a.default_project_id],
+                                          detector=SimpleNamespace(history=[], last_score=1.0))
+        saved = {k: getattr(app_mod, k) for k in ("cut_source", "black_spans", "render_clip", "safe_judge", "make_meta", "correct_lines")}
+        review = []
+
+        async def fake_cut(segments, clip_dir):
+            clip_dir.mkdir(parents=True, exist_ok=True)
+            (clip_dir / "src.ts").write_bytes(b"src")
+            return clip_dir / "src.ts", now - 40, 38.0
+
+        async def no_black(src): return []
+        async def fake_lines(src, t0, t1, prompt="", allowed=None): return [{"start": t0 + 1, "end": t0 + 2, "text": "ну это вообще да невероятно просто", "words": []}]
+        async def fake_correct(client, s, lines, *args): return lines, 0.0
+        async def fake_meta(*args, **kw): return {"overlay": "Хук", "title": "Заголовок", "description": "Описание"}
+        verdicts = []
+
+        async def fake_judge(*args, **kw): return verdicts[0]
+
+        async def fake_render(s, clip_dir, spec, out="clip"):
+            (clip_dir / "clip.mp4").write_bytes(b"video")
+            return clip_dir / "clip.mp4"
+
+        async def fake_review(clip_id, src, trim, clip_dir): review.append(clip_id)
+        async def go(clip_id, m):
+            await a.process(clip_id, m, now)
+            await asyncio.sleep(1.5)   # fire-and-forget previews and the critic finish before the loop closes
+        a.transcriber.lines = fake_lines
+        a.ensure_facecam = lambda *x: asyncio.sleep(0)
+        a._review_preview = fake_review
+        app_mod.cut_source, app_mod.black_spans, app_mod.render_clip = fake_cut, no_black, fake_render
+        app_mod.safe_judge, app_mod.make_meta, app_mod.correct_lines = fake_judge, fake_meta, fake_correct
+        try:
+            m = Moment("x", now - 10, now - 7, 9.0, now - 30, now - 5, [], {})
+            # a weak verdict: rejected with every step explained, and a preview kept for review
+            verdicts.append({"virality": 20, "hook": 3, "payoff": 4, "standalone": 5, "pros": ["громкий"], "cons": ["нет развязки"], "why": "проходной", "title": "Т", "model": "m", "cost": 0.02, "safety": {}})
+            weak = a.store.add("x", m.start, m.end, 9.0)
+            a.store.update(weak, project_id=a.default_project_id)
+            asyncio.run(go(weak, m))
+            c = a.store.clip(weak)
+            assert c["status"] == "expired" and "слабый клип" in c["error"], c["error"]
+            stages = [e["stage"] for e in c["trace"]]
+            assert stages == ["cut", "speech", "judge", "decision", "outcome"], stages
+            judge = next(e for e in c["trace"] if e["stage"] == "judge")["detail"]
+            assert judge["virality"] == 20 and judge["cons"] == ["нет развязки"] and judge["clip_title"] == "Т"
+            dec = next(e for e in c["trace"] if e["stage"] == "decision")
+            assert dec["verdict"] == "reject" and dec["detail"]["need_virality"] == a.s.auto_skip_virality
+            assert review == [weak], "a rejected moment keeps a light copy to watch"
+            # a strong verdict goes through to a ready clip
+            verdicts[0] = {"virality": 70, "hook": 8, "payoff": 7, "standalone": 7, "title": "Т2", "model": "m", "cost": 0.02, "safety": {}}
+            good = a.store.add("x", m.start, m.end, 9.0)
+            a.store.update(good, project_id=a.default_project_id)
+            asyncio.run(go(good, m))
+            c = a.store.clip(good)
+            assert c["status"] == "ready", (c["status"], c["error"])
+            assert [e["stage"] for e in c["trace"]][:6] == ["cut", "speech", "judge", "decision", "render", "outcome"], [e["stage"] for e in c["trace"]]
+            # a shadow moment is judged but never rendered; the outcome says whether it would have passed
+            shadow = a.store.add("x", m.start, m.end, 3.0)
+            a.store.update(shadow, project_id=a.default_project_id, reasons={"shadow": True})
+            asyncio.run(go(shadow, m))
+            c = a.store.clip(shadow)
+            assert c["status"] == "expired" and "контрольная проверка" in c["error"] and "прошёл бы пороги" in c["error"] and c["reasons"]["shadow_would_pass"] is True, c["error"]
+            assert not c["path"], "no video for a shadow moment"
+        finally:
+            for k, v in saved.items():
+                setattr(app_mod, k, v)
+        print("ok: process writes the decision trace")
+
+
+test_process_writes_decision_trace()
