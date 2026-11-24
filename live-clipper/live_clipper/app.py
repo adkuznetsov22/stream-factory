@@ -670,8 +670,8 @@ class App:
         try:
             from .render import run_ffmpeg
             async with self.review_sem:
-                await run_ffmpeg(["-ss", f"{max(trim[0], 0):.2f}", "-t", f"{max(trim[1] - trim[0], 1):.2f}", "-i", src.name, "-vf", "scale=-2:360", "-c:v", "libx264",
-                                  "-preset", "ultrafast", "-crf", "30", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", "review.mp4"], clip_dir)
+                await run_ffmpeg(["-ss", f"{max(trim[0], 0):.2f}", "-t", f"{max(trim[1] - trim[0], 1):.2f}", "-i", src.name, "-vf", "scale=-2:360,fps=24", "-c:v", "libx264",
+                                  "-preset", "veryfast", "-crf", "34", "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-movflags", "+faststart", "review.mp4"], clip_dir)
             self.store.update(clip_id, review_path=str(clip_dir / "review.mp4"))
         except Exception:
             log.warning("превью отсеянного момента #%d не сделано", clip_id, exc_info=True)
