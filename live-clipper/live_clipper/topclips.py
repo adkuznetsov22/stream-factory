@@ -1,5 +1,6 @@
 """Ready-made viewer clips of a Twitch category: the crowd has already picked these moments, they are a supply of content that does not depend on
 which streams we happen to record. They go through the same judge, subtitles and montage as our own moments."""
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -14,7 +15,11 @@ log = logging.getLogger(__name__)
 async def fetch(client: httpx.AsyncClient, game: str, language: str, first: int = 100, period: str = "LAST_DAY") -> list[dict]:
     q = ('{ game(name:%s){ clips(first:%d, criteria:{period:%s, sort:VIEWS_DESC, languages:[%s]}){ edges{ node{ slug title viewCount durationSeconds createdAt '
          'broadcaster{ login displayName profileImageURL(width: 70) } game{ name } } } } } }') % (json.dumps(game), first, period, (language or "RU").upper())
-    d = await gql(client, q)
+    try:
+        d = await gql(client, q)
+    except RuntimeError:   # Twitch answers "service error" now and then: one more try
+        await asyncio.sleep(5)
+        d = await gql(client, q)
     return [e["node"] for e in (((d.get("game") or {}).get("clips") or {}).get("edges") or []) if (e["node"].get("broadcaster") or {}).get("login")]
 
 
