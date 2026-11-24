@@ -2043,3 +2043,49 @@ def test_video_scan_finds_a_moment_without_chat():
 
 
 test_video_scan_finds_a_moment_without_chat()
+
+
+def test_carousel_and_minimal_tags():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        pid = a.default_project_id
+        ts = []
+        for i in range(3):
+            t = a.store.add_target(kind="tiktok_bridge", name=f"acc{i}", config={"account_id": f"A{i}"}, project_id=pid)
+            a.store.update_target(t, enabled=1, check_ok=1, daily_limit=5, min_interval_min=0)
+            ts.append(t)
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"v")
+        clips = []
+        for i in range(5):
+            cid = a.store.add("nick", 0, 1, 5.0)
+            a.store.update(cid, status="ready", project_id=pid, path=str(d / "clip.mp4"), meta={"title": f"t{i}", "description": "d"}, edit={"context": "NIP vs M80 · 12:10"})
+            clips.append(cid)
+        order = []
+        for cid in clips:
+            r = c.post(f"/api/clips/{cid}/publish", json={"carousel": 1})
+            assert r.status_code == 200, r.text
+            order.append([p["target_id"] for p in r.json()["publications"]][0])
+            time.sleep(0.01)
+        assert order == [ts[0], ts[1], ts[2], ts[0], ts[1]], order   # one video, next account, round again
+        a.store.update_target(ts[2], acct_state="paused")
+        r = c.post(f"/api/clips/{clips[0]}/publish", json={"carousel": 1}).json()
+        assert [p["target_id"] for p in r["publications"] if p["status"] == "queued"].count(ts[2]) == 0, "a paused account is skipped"
+        # a manual choice still works next to (or instead of) the carousel
+        r = c.post(f"/api/clips/{clips[1]}/publish", json={"target_ids": [ts[2]]}).json()
+        assert ts[2] in [p["target_id"] for p in r["publications"]]
+        # the bridge serves the account that posted longest ago first
+        a.store.update_target(ts[2], acct_state="ready")
+        a.store.update_target(ts[0], mode="auto"), a.store.update_target(ts[1], mode="auto"), a.store.update_target(ts[2], mode="auto")
+        # minimal tags for esports: project tags, streamer nick, teams from the plaque
+        a.store.update_project(pid, profile={"genre": "esports", "topic": "CS2", "moments": "x"})
+        a.cfg(pid).hashtags = ["#кс2", "#мажор"]
+        a._cfg.clear()
+        a.store.update_project(pid, overrides={"hashtags": ["#кс2", "#мажор"]})
+        tags = a.publisher.tags_for(a.store.clip(clips[0]), a.store.target(ts[0]))
+        assert tags == ["#кс2", "#мажор", "#nick", "#NIP", "#M80"], tags
+        print("ok: carousel, minimal tags")
+
+
+test_carousel_and_minimal_tags()

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Check, Clapperboard, Copy, Download, RefreshCw, RotateCcw, Scissors, Search, Send, Sparkles, Trash2, X } from "lucide-react";
-import { KIND_LABEL, ago, api, getProject, useApi, type Clip, type Kind } from "../api";
+import { KIND_LABEL, ago, api, getProject, setProject, useApi, type Clip, type Kind } from "../api";
 import { useLive } from "../main";
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, Modal, Segmented, Select, Textarea, Toggle, cx, useAction, useToast, type Tone } from "../ui";
 
@@ -10,6 +10,16 @@ const STATUS: Record<string, [string, Tone]> = { detected: ["в очереди",
 const VIEWS = [["review", "Ждут решения"], ["", "Все"], ["published", "Опубликованы"], ["processing", "Собираются"], ["duplicates", "Дубли"], ["rejected", "Отклонены"], ["expired", "Отсеяны"], ["errors", "Ошибки"]] as const;
 const PUB: Record<string, [string, Tone]> = { queued: ["в очереди", "warn"], publishing: ["загружается", "info"], done: ["опубликован", "ok"], error: ["ошибка", "err"], deleted: ["удалён", "muted"] };
 const fmt = (t: number) => { const a = Math.abs(t); return `${t < 0 ? "-" : ""}${Math.floor(a / 60)}:${(a % 60).toFixed(1).padStart(4, "0")}`; };
+
+
+function GameFilter() {
+  const projects = useApi<{ id: number; name: string }[]>("/api/projects").data ?? [];
+  if (projects.length < 2) return null;
+  const cur = getProject();
+  return <div className="flex flex-wrap items-center gap-1"><span className="mr-1 text-xs text-muted">Игра:</span>
+    {[{ id: 0, name: "Все" }, ...projects].map((p) => <button key={p.id} onClick={() => { setProject(p.id); location.reload(); }}
+      className={cx("rounded-lg px-3 py-1.5 text-sm", cur === p.id ? "bg-accent text-white" : "bg-panel2 text-muted hover:text-fg")}>{p.name}</button>)}</div>;
+}
 
 function Thumb({ c }: { c: Clip }) {
   return c.has_file ? <img loading="lazy" decoding="async" src={`/media/${c.id}/thumb.jpg?v=${c.version}`} className="h-20 w-[45px] shrink-0 rounded object-cover bg-black" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
@@ -123,7 +133,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
   const [meta, setMeta] = useState({ title: "", description: "" });
   const [edit, setEdit] = useState<any>(null);
   const [subs, setSubs] = useState<{ start: number; end: number; text: string }[]>([]);
-  const [sel, setSel] = useState<number[]>([]);
+  const [sel, setSel] = useState<number[]>([]); const [carousel, setCarousel] = useState(true);
   useEffect(() => { if (!c) return; setMeta({ title: c.meta?.title ?? "", description: c.meta?.description ?? "" });
     setEdit({ ...c.edit, overlay: c.edit?.overlay ?? c.meta?.overlay ?? "" }); setSubs(c.subs ?? []); }, [c?.id, c?.version, c?.updated_at]);
   useEffect(() => { if (c && (["rendering", "detected"].includes(c.status) || c.publications.some((p) => ["queued", "publishing"].includes(p.status)))) {
@@ -136,12 +146,13 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
   });
   if (!c) return <Card className="h-full" />;
   const saveMeta = () => run("meta", () => api<Clip>(`/api/clips/${c.id}`, { method: "PATCH", body: meta }), "Текст сохранён").then((r) => r && setData(r));
-  const publish = () => sel.length && run("pub", async () => {
+  const publish = () => (sel.length || carousel) && run("pub", async () => {
     await api(`/api/clips/${c.id}`, { method: "PATCH", body: meta });
-    const r = await api<Clip>(`/api/clips/${c.id}/publish`, { body: { target_ids: sel } });
+    const manual = carousel ? sel.filter((id) => targets.find((t) => t.id === id)?.kind !== "tiktok_bridge") : sel;
+    const r = await api<Clip>(`/api/clips/${c.id}/publish`, { body: { target_ids: manual, carousel: carousel ? 1 : 0 } });
     if (scheduleAt) {
       const at = new Date(scheduleAt).getTime() / 1000;
-      for (const p of r.publications.filter((p) => sel.includes(p.target_id) && p.status === "queued"))
+      for (const p of r.publications.filter((p) => p.status === "queued"))
         await api(`/api/publications/${p.id}/schedule`, { body: { scheduled_at: at } });
     }
     return r;
@@ -183,9 +194,11 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
           <div className="flex gap-2"><Button size="sm" onClick={saveMeta} loading={busy === "meta"}>Сохранить текст</Button>
             <Button size="sm" variant="ghost" icon={<Sparkles className="size-3.5" />} loading={busy === "retitle"} onClick={() => run("retitle", () => api<Clip>(`/api/clips/${c.id}/retitle`, { body: {} })).then((x) => x && (setData(x), setMeta({ title: x.meta?.title ?? "", description: x.meta?.description ?? "" })))}>Сгенерировать заново</Button></div>
           <div>
-            <div className="mb-2 text-xs font-medium text-muted">Куда публикуем</div>
+            <div className="mb-2 flex flex-wrap items-center gap-2"><span className="text-xs font-medium text-muted">Куда публикуем</span>
+              <Segmented value={carousel ? "c" : "m"} onChange={(v) => setCarousel(v === "c")} options={[{ value: "c", label: "Карусель (по кругу)" }, { value: "m", label: "Выбрать вручную" }]} /></div>
+            {carousel && <div className="mb-2 rounded-lg bg-bg p-3 text-xs text-muted">Клип уйдёт на следующий по кругу аккаунт TikTok проекта: на тот, что публиковал дольше всех. Один видео, один аккаунт, дальше следующий. Аккаунты на паузе, с исчерпанным лимитом или в тихих часах пропускаются. Другие площадки (Telegram, VK, YouTube) отметьте ниже.</div>}
             {targets.length === 0 ? <div className="text-sm text-muted">Площадок нет — добавьте во вкладке «Площадки».</div> :
-              <div className="space-y-2">{targets.map((t) => { const p = pubFor(t.id); const post = c.posts?.[t.id];
+              <div className="space-y-2">{targets.filter((t) => !carousel || t.kind !== "tiktok_bridge" || pubFor(t.id)).map((t) => { const p = pubFor(t.id); const post = c.posts?.[t.id];
                 return <div key={t.id} className="rounded-lg border border-line bg-bg p-3">
                   <div className="flex items-center gap-2">
                     <input type="checkbox" disabled={!t.enabled || p?.status === "done"} checked={sel.includes(t.id) && p?.status !== "done"} onChange={(e) => setSel(e.target.checked ? [...sel, t.id] : sel.filter((x) => x !== t.id))} />
@@ -250,7 +263,7 @@ export default function Clips() {
   const { id } = useParams(); const nav = useNavigate(); const live = useLive(); const toast = useToast();
   const [view, setView] = useState<string>("review"); const [login, setLogin] = useState(""); const [sort, setSort] = useState("new"); const [minScore, setMinScore] = useState(0);
   const [search, setSearch] = useState(""); const [qd, setQd] = useState(""); const [clean, setClean] = useState(false);
-  const [sel, setSel] = useState<Set<number>>(new Set()); const [pubOpen, setPubOpen] = useState(false); const [pickT, setPickT] = useState<number[]>([]);
+  const [sel, setSel] = useState<Set<number>>(new Set()); const [pubOpen, setPubOpen] = useState(false); const [pickT, setPickT] = useState<number[]>([]); const [bCarousel, setBCarousel] = useState(true);
   useEffect(() => { const t = setTimeout(() => setQd(search), 350); return () => clearTimeout(t); }, [search]);
   useEffect(() => { setSel(new Set()); }, [view, login, qd, clean, sort, minScore]);
   const q = `/api/clips?view=${view}&login=${login}&sort=${sort}&min_score=${minScore}&limit=80&q=${encodeURIComponent(qd)}&clean=${clean ? 1 : 0}`;
@@ -268,6 +281,7 @@ export default function Clips() {
   return <div className="flex h-[calc(100vh-48px)] flex-col">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h1 className="mr-2 text-xl font-semibold">Клипы</h1>
+      <GameFilter />
       <div className="flex flex-wrap gap-1">{VIEWS.map(([v, label]) => <button key={v} onClick={() => { setView(v); nav("/clips"); }}
         className={cx("rounded-lg px-3 py-1.5 text-xs font-medium", view === v ? "bg-panel2 text-fg" : "text-muted hover:text-fg")}>{label}
         {v && list.data?.counts[v] ? <span className="ml-1.5 text-muted">{list.data.counts[v]}</span> : null}</button>)}</div>
@@ -311,11 +325,13 @@ export default function Clips() {
       <div className="space-y-2 text-sm">
         {(targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1).length === 0
           ? <div className="rounded-lg bg-warn/10 p-3 text-warn">Нет включённых площадок с проверенными правами. Подключите и включите площадку в разделе «Площадки».</div>
-          : <>{(targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1).map((t: any) => <label key={t.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
+          : <><label className="flex items-center gap-2 rounded-lg border border-line px-3 py-2"><input type="checkbox" className="accent-[#ff3d8b]" checked={bCarousel} onChange={(e) => setBCarousel(e.target.checked)} />
+            <span className="flex-1">Карусель: каждый клип на следующий по кругу аккаунт TikTok</span></label>
+            {(targets.data?.targets ?? []).filter((t: any) => t.enabled && t.check_ok === 1 && (!bCarousel || t.kind !== "tiktok_bridge")).map((t: any) => <label key={t.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
             <input type="checkbox" className="accent-[#ff3d8b]" checked={pickT.includes(t.id)} onChange={() => setPickT(pickT.includes(t.id) ? pickT.filter((x) => x !== t.id) : [...pickT, t.id])} />
             <span className="flex-1">{t.name}</span><Badge>{KIND_LABEL[t.kind as Kind]}</Badge></label>)}
             <p className="text-xs text-muted">Каждый клип уйдёт на выбранные площадки; публикации разводятся по времени и лимитам площадки.</p>
-            <Button variant="primary" className="w-full" disabled={!pickT.length} onClick={async () => { try { const r = await api<any>("/api/clips/batch", { body: { action: "publish", ids: [...sel], target_ids: pickT } });
+            <Button variant="primary" className="w-full" disabled={!pickT.length && !bCarousel} onClick={async () => { try { const r = await api<any>("/api/clips/batch", { body: { action: "publish", ids: [...sel], target_ids: pickT, carousel: bCarousel ? 1 : 0 } });
               toast(`В очередь публикации: ${r.done}`); setPubOpen(false); setSel(new Set()); list.reload(); } catch (e) { toast((e as Error).message, "err"); } }}>В очередь публикации</Button></>}
       </div>
     </Modal>

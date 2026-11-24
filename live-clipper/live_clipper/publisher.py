@@ -1,4 +1,5 @@
 import asyncio
+import re
 import random
 import logging
 import time
@@ -93,7 +94,7 @@ class Publisher:
 
     def plan(self, t: dict) -> dict:
         """Cached for a few seconds: computing it scans candidate clips and the panel asks for it constantly."""
-        key = (t["id"], t["enabled"], t["mode"], t["daily_limit"], t.get("min_score"), t.get("min_interval_min"),
+        key = (t["id"], t["enabled"], t["mode"], t.get("acct_state"), t["daily_limit"], t.get("min_score"), t.get("min_interval_min"),
                t.get("quiet_from"), t.get("quiet_to"), self.app.s.publish_paused, t["id"] in self.busy)
         if not hasattr(self, "_plan_cache"):
             self._plan_cache = {}
@@ -174,11 +175,32 @@ class Publisher:
                 who = f" «{bid}»" if bid else ""
                 self.app.monitor.alert(f"bridge:{bid}", f"Мост DeadSouls{who} не на связи, в очереди публикаций: {n}. Запущен ли мост и открыт ли DeadSouls на этом компьютере?")
 
+    def last_use(self, target_id: int) -> float:
+        r = self.store.row("SELECT MAX(created_at) AS t FROM publications WHERE target_id = ? AND status != 'deleted'", target_id)
+        return (r or {}).get("t") or 0.0
+
+    def carousel_pick(self, project_id, n: int = 1, exclude=(), clip_id: int | None = None) -> list[int]:
+        """The next accounts in the round: the one that posted longest ago goes first, one video per account, then the next.
+        Accounts that cannot take a post now (paused, limit reached, quiet hours, off) are skipped."""
+        busy_states = {"off", "account", "paused", "quiet", "limit"}
+        rows = []
+        for t in self.store.targets(enabled_only=True, project_id=project_id or 0):
+            if t["kind"] != "tiktok_bridge" or t["id"] in exclude:
+                continue
+            if clip_id and self.store.row("SELECT 1 AS x FROM publications WHERE clip_id = ? AND target_id = ?", clip_id, t["id"]):
+                continue
+            state = self.plan(t)["state"]
+            if state in busy_states:
+                continue
+            rows.append((state == "interval", self.last_use(t["id"]), t["id"]))
+        rows.sort()
+        return [r[2] for r in rows[:max(n, 0)]]
+
     def bridge_next(self, owned: set | None = None) -> dict | None:
         """Next post for the local DeadSouls bridge: one account, one clip. A clip may go to up to max_targets_per_clip accounts, clip_stagger_min apart."""
         if self.app.s.publish_paused:
             return None
-        for t in self.store.targets(enabled_only=True):
+        for t in sorted(self.store.targets(enabled_only=True), key=lambda x: self.last_use(x["id"])):
             if t["kind"] != "tiktok_bridge" or t["id"] in self.busy or self.quiet_until(t) or t.get("acct_state") in BLOCKED_STATES:
                 continue
             if owned is not None and str(t["config"].get("account_id", "")) not in owned:
@@ -211,7 +233,7 @@ class Publisher:
             self.store.update_publication(pub["id"], variant=variant)
             post = self.post_for(t, clip)
             prof = self.app.profile(clip["login"])
-            tags = list(dict.fromkeys(list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []) + list((t.get("rubric") or {}).get("tags") or [])))
+            tags = self.tags_for(clip, t)
             sched = self.store.row("SELECT scheduled_at FROM publications WHERE id = ?", pub["id"])["scheduled_at"]
             run_at = datetime.fromtimestamp(sched, timezone.utc).isoformat().replace("+00:00", "Z") if sched and sched > time.time() + 60 else None
             return {"pub_id": pub["id"], "attempt": attempts, "device_pool": t["config"].get("device_pool") or None, "lang": t.get("lang") or "ru",
@@ -298,11 +320,30 @@ class Publisher:
             meta["title"] = titles[variant]
         return variant, {**clip, "meta": meta}
 
+    def tags_for(self, clip: dict, t: dict) -> list[str]:
+        """Project tags, the streamer's own, the account's rubric; for esports also the streamer's nick and the teams read from the match plaque (minimal set)."""
+        prof = self.app.profile(clip["login"])
+        tags = list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []) + list((t.get("rubric") or {}).get("tags") or [])
+        if self.app.project_ctx(clip.get("project_id")).get("want_context"):
+            tags.append("#" + re.sub(r"\W", "", clip["login"]))
+            ctx = ((clip.get("edit") or {}).get("context") or "")
+            for side in re.split(r"\s+vs\.?\s+", ctx, flags=re.IGNORECASE)[:2] if re.search(r"\bvs\b", ctx, re.IGNORECASE) else []:
+                name = re.sub(r"[\d:·.,|()\-–—]+$", "", re.sub(r"^[\d:·.,|()\-–—\s]+", "", side)).strip()
+                name = re.sub(r"\s*[·|].*$", "", name).strip()
+                if 1 < len(name) <= 24:
+                    tags.append("#" + re.sub(r"\W", "", name))
+        seen, out = set(), []
+        for x in tags:
+            x = x if x.startswith("#") else "#" + x
+            if len(x) > 1 and x.lower() not in seen:
+                seen.add(x.lower())
+                out.append(x)
+        return out
+
     def post_for(self, t: dict, clip: dict) -> dict:
         prof = self.app.profile(clip["login"])
         name = prof.get("display_name") or clip["login"]
-        return publish.build_post(t["kind"], t.get("caption"), clip["meta"] or {}, clip["login"], name,
-                                  list(self.app.cfg(clip.get("project_id")).hashtags) + list(prof.get("hashtags") or []) + list((t.get("rubric") or {}).get("tags") or []),
+        return publish.build_post(t["kind"], t.get("caption"), clip["meta"] or {}, clip["login"], name, self.tags_for(clip, t),
                                   self.app.project_ctx(clip.get("project_id"))["topic"])
 
     async def _publish(self, t: dict, pub_id: int, clip_id: int):

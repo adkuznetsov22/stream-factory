@@ -735,10 +735,16 @@ def create_api(app: "App") -> FastAPI:
         return await clip(clip_id)
 
     @api.post("/api/clips/{clip_id}/publish")
-    async def publish_clip(clip_id: int, target_ids: list[int] = Body(embed=True)):
+    async def publish_clip(clip_id: int, target_ids: list[int] = Body(default=[], embed=True), carousel: int = Body(0, embed=True)):
+        """target_ids: accounts picked by hand; carousel: N more accounts chosen automatically, in the round (the one that posted longest ago first)."""
         c = get_clip(clip_id)
         if not c["path"]:
             raise HTTPException(400, "файл клипа уже удалён")
+        if carousel > 0:
+            picked = app.publisher.carousel_pick(c.get("project_id"), min(carousel, 20), exclude=set(target_ids), clip_id=clip_id)
+            if not picked and not target_ids:
+                raise HTTPException(400, "нет подходящих аккаунтов: все на паузе, исчерпали лимит или в тихих часах")
+            target_ids = [*target_ids, *picked]
         for tid in target_ids:
             store.add_trace(clip_id, "moderation", f"Отправлен на публикацию: {(store.target(tid) or {}).get('name', tid)}", "queue", target=tid)
             if not store.add_publication(clip_id, tid):
@@ -790,8 +796,12 @@ def create_api(app: "App") -> FastAPI:
                 if not c["path"]:
                     skipped += 1
                     continue
-                for tid in body.get("target_ids") or []:
-                    store.add_publication(cid, int(tid))
+                ids = [int(t) for t in body.get("target_ids") or []]
+                if int(body.get("carousel") or 0) > 0:
+                    ids += app.publisher.carousel_pick(c.get("project_id"), min(int(body["carousel"]), 20), exclude=set(ids), clip_id=cid)
+                for tid in ids:
+                    store.add_trace(cid, "moderation", f"Отправлен на публикацию: {(store.target(tid) or {}).get('name', tid)}", "queue", target=tid)
+                    store.add_publication(cid, tid)
             done += 1
         return {"done": done, "skipped": skipped}
 
