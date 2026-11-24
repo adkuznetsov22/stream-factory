@@ -81,6 +81,8 @@ def upload_video(path: Path) -> str:
         conn.close()
 
 
+WAIT = os.environ.get("BRIDGE_WAIT") == "1"   # 1 = old behaviour: block until DeadSouls finishes each task
+TRACK: dict = {}   # task id -> job, so that the final state is printed once; the panel finalises the publication itself
 RETRYABLE = ("HTTP 503", "HTTP 403", "Connection refused", "timed out")
 
 
@@ -100,6 +102,9 @@ def run_job(job: dict) -> dict:
         spec["runAt"] = job["run_at"]
     created = deadsouls("POST", "/jobs", idem=f"lc-{job['pub_id']}-{job.get('attempt', 1)}", content_type="application/json", body=json.dumps(spec).encode())
     panel("POST", f"/api/bridge/{job['pub_id']}/progress", {"job_id": created["id"]})
+    if not WAIT:
+        TRACK[created["id"]] = job
+        return {"pending": True, "job_id": created["id"]}
     deadline = time.time() + JOB_TIMEOUT_SEC + (30 * 86400 if job.get("run_at") else 0)
     while time.time() < deadline:
         state = deadsouls("GET", f"/jobs/{created['id']}")
@@ -122,6 +127,11 @@ def heartbeat(cancel_done: list[int]) -> list[dict]:
         jobs = (deadsouls("GET", "/jobs") or {}).get("jobs", [])
     except Exception as e:
         accounts, health, jobs = [], {"error": str(e)[:200]}, []
+    for j in jobs:
+        if j.get("id") in TRACK and j.get("status") in ("done", "failed", "cancelled"):
+            job = TRACK.pop(j["id"])
+            print(f"   итог задачи {j['id']} (клип #{job['clip_id']} → {job['target']}): {j.get('status')}"
+                  + ("" if j.get("status") == "done" else " " + json.dumps(j, ensure_ascii=False)[:1500]))
     slim = [{"id": j.get("id"), "status": j.get("status"), "errorCode": j.get("errorCode"), "error": j.get("error")} for j in jobs]
     return panel("POST", "/api/bridge/state", {"bridge_id": BRIDGE_ID, "accounts": accounts, "health": health, "jobs": slim, "cancel_done": cancel_done}).get("cancel", [])
 
@@ -154,7 +164,11 @@ def main() -> int:
             except Exception as e:
                 text = str(e)
                 result = {"ok": False, "error": text, "retry": any(x in text for x in RETRYABLE)}
-            panel("POST", f"/api/bridge/{job['pub_id']}/result", result)
+            if not result.get("pending"):
+                panel("POST", f"/api/bridge/{job['pub_id']}/result", result)
+            if result.get("pending"):
+                print("   поставлено в DeadSouls, итог придёт сам (задача", result["job_id"] + ")")
+                continue
             print("  ", "ок" if result["ok"] else ("повтор позже: " if result.get("retry") else "ошибка: ") + result["error"])
         except KeyboardInterrupt:
             return 0

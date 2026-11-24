@@ -1421,3 +1421,49 @@ def test_streamer_in_several_projects():
 
 
 test_streamer_in_several_projects()
+
+
+def test_bridge_script_does_not_block_on_scheduled_jobs():
+    import importlib.util
+    import io
+    import contextlib
+    spec = importlib.util.spec_from_file_location("ds_bridge", Path(__file__).resolve().parent.parent / "bridge" / "deadsouls_bridge.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    b.PANEL, b.PANEL_TOKEN, b.DS_KEY = "http://panel", "t", "k"
+    calls = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"video"
+    b.urllib.request.urlopen = lambda *a, **k: Resp()
+    b.upload_video = lambda path: "vid1"
+    b.panel = lambda method, path, body=None: calls.append((method, path, body)) or {"cancel": []}
+    created = []
+
+    def fake_ds(method, path, **kw):
+        if method == "POST" and path == "/jobs":
+            created.append(json.loads(kw["body"]))
+            return {"id": "agent_api_x"}
+        if path == "/accounts":
+            return {"accounts": []}
+        if path == "/health":
+            return {"status": "ok"}
+        if path == "/jobs":
+            return {"jobs": [{"id": "agent_api_x", "status": "failed", "errorCode": "job_failed", "error": "Task failed in DeadSouls"}]}
+        raise AssertionError((method, path))
+    b.deadsouls = fake_ds
+    job = {"pub_id": 7, "clip_id": 3, "account_id": "A", "caption": "c", "attempt": 1, "run_at": "2099-01-01T10:00:00Z", "target": "acc", "hashtags": "#a"}
+    res = b.run_job(job)
+    assert res == {"pending": True, "job_id": "agent_api_x"}, res
+    assert created[0]["runAt"] == "2099-01-01T10:00:00Z" and created[0]["accountIds"] == ["A"], created
+    assert ("POST", "/api/bridge/7/progress", {"job_id": "agent_api_x"}) in calls, "the panel learns the task id, so it can finish the publication from the heartbeat"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        b.heartbeat([])
+    assert "итог задачи agent_api_x" in buf.getvalue() and "Task failed in DeadSouls" in buf.getvalue() and "agent_api_x" not in b.TRACK
+    print("ok: bridge does not block on scheduled jobs")
+
+
+test_bridge_script_does_not_block_on_scheduled_jobs()
