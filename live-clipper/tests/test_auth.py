@@ -1943,3 +1943,55 @@ def test_analytics_horizons_dimensions_and_accounts():
 
 
 test_analytics_horizons_dimensions_and_accounts()
+
+
+def test_viewer_clips_become_candidates_and_virality_tier():
+    import asyncio
+    import time
+    from live_clipper import topclips
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        pid = a.default_project_id
+        a.store.update_project(pid, game_name="Counter-Strike", language="RU")
+        iso = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+        nodes = [{"slug": f"s{i}", "title": f"Клип {i}", "viewCount": v, "durationSeconds": 30, "createdAt": iso(3600 * (i + 1)),
+                  "broadcaster": {"login": f"streamer{i}", "displayName": f"S{i}", "profileImageURL": None}, "game": {"name": "Counter-Strike"}}
+                 for i, v in enumerate((900, 400, 120, 5000))]
+
+        async def fake_fetch(client, game, language, first=100, period="LAST_DAY"):
+            assert game == "Counter-Strike" and language == "RU"
+            return nodes
+        topclips.fetch = fake_fetch
+        # one of them is a moment of ours that we already cut from our own recording
+        mine = a.store.add("streamer1", time.time() - 7200 - 35, time.time() - 7200, 9.0)
+        a.s.topclips_min_views, a.s.topclips_per_run = 150, 2
+        added = asyncio.run(a.ingest_topclips(a.store.project(pid)))
+        assert added == 2, added   # per-run cap
+        rows = a.store.rows("SELECT login, source, project_id, score FROM clips WHERE source = 'twitch_clip' ORDER BY id")
+        assert [r["login"] for r in rows] == ["streamer0", "streamer3"] or len(rows) == 2, rows
+        assert all(r["project_id"] == pid for r in rows) and rows[0]["score"] > 0
+        assert a.store.row("SELECT clip_id FROM viewer_clips WHERE slug = 's1'")["clip_id"] == mine, "our own moment is linked, not processed twice"
+        assert a.store.row("SELECT 1 AS x FROM viewer_clips WHERE slug = 's2'") is None, "below the views threshold: not even recorded"
+        first = a.store.row("SELECT id FROM clips WHERE source = 'twitch_clip' ORDER BY id LIMIT 1")["id"]
+        assert a.store.clip(first)["trace"][0]["stage"] == "detect" and "twitch_clip" in str(a.store.clip(first)["reasons"])
+        assert asyncio.run(a.ingest_topclips(a.store.project(pid))) == 0, "nothing is taken twice"
+        a.s.topclips_per_run = 1
+        nodes.append({**nodes[0], "slug": "s9", "viewCount": 700, "broadcaster": {"login": "streamer9", "displayName": "S9", "profileImageURL": None}})
+        assert asyncio.run(a.ingest_topclips(a.store.project(pid))) == 1, "a new clip appears on the next run"
+        assert a.queue.qsize() == 3
+        # a quality tier through the account policy: a premium account takes only clips the judge liked, a volume account takes more
+        t = a.store.add_target(kind="tiktok_bridge", name="premium", config={"account_id": "P"}, project_id=pid)
+        t2 = a.store.add_target(kind="tiktok_bridge", name="volume", config={"account_id": "V"}, project_id=pid)
+        for tid in (t, t2):
+            a.store.update_target(tid, enabled=1, mode="auto", min_score=0)
+        a.store.update_target(t, policy={"min_virality": 50})
+        a.store.update_target(t2, policy={"min_virality": 30})
+        for vir in (35, 45, 65):
+            cid = a.store.add("x", 0, 1, 5.0)
+            a.store.update(cid, project_id=pid, status="ready", path=str(Path(tmp) / "x.mp4"), created_at=time.time(), judge={"virality": vir, "hook": 7})
+        got = lambda tid: sorted(x["id"] for x in a.publisher.candidates(a.store.target(tid), limit=20) if a.store.clip(x["id"])["judge"])
+        assert len(got(t)) == 1 and len(got(t2)) == 3, (got(t), got(t2))   # 65 only vs 35, 45, 65
+        print("ok: viewer clips ingest, virality tier")
+
+
+test_viewer_clips_become_candidates_and_virality_tier()

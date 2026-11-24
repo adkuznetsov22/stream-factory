@@ -35,10 +35,16 @@ from .critic import critique
 from .quality import black_spans, black_total, clean_window
 from .titles import make_meta
 from .stats_sync import StatsSync
+from . import topclips
 from .subs import correct_lines
 from .video import safe_describe
 from .translate import translate
 from .twitch import LiveStream, live_users
+
+
+def _iso_ts(iso: str) -> float:
+    from datetime import datetime
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
 
 log = logging.getLogger(__name__)
 
@@ -492,6 +498,8 @@ class App:
             try:
                 if kind == "new":
                     await self.process(clip_id, m, queued_at)
+                elif kind == "ext":
+                    await self.process_external(clip_id, m, queued_at)
                 else:
                     await self.process_edit(clip_id)
             except Exception as e:
@@ -530,13 +538,17 @@ class App:
         clip_dir = self.s.clips_dir / f"{m.login}_{int(m.start)}{'' if pid == primary else f'_p{pid}'}"
         t = {"detected": detected_at, "buffered": time.time()}
         src, src_wall, src_dur = await cut_source(segments, clip_dir)
+        await self._process_cut(clip_id, m, ch, pid, cfg, ctx, clip_dir, t, src, src_wall, src_dur, len(segments))
+
+    async def _process_cut(self, clip_id: int, m: Moment, ch, pid, cfg, ctx: dict, clip_dir: Path, t: dict, src: Path, src_wall: float, src_dur: float, n_segments: int):
+        """Everything after the fragment is cut: shared by moments from live recordings and by ready-made viewer clips."""
         trim = (max(m.start - src_wall, 0.0), min(m.end - src_wall, src_dur))
         row = self.store.clip(clip_id)
         spans = await black_spans(src)
         notes: dict = {}
         shadow = bool((row["reasons"] or {}).get("shadow"))
         tr = lambda stage, title, verdict=None, **d: self.store.add_trace(clip_id, stage, title, verdict, **d)
-        tr("cut", "Фрагмент вырезан из записи", None, segments=len(segments), seconds=round(src_dur, 1), window=[round(trim[0], 1), round(trim[1], 1)],
+        tr("cut", "Фрагмент вырезан из записи", None, segments=n_segments, seconds=round(src_dur, 1), window=[round(trim[0], 1), round(trim[1], 1)],
            black_seconds=round(black_total(spans, *trim), 1))
         if black_total(spans, *trim) > 0.2:
             win = clean_window(spans, trim[0], trim[1], self.s.min_clean_seconds)
@@ -723,6 +735,73 @@ class App:
         log.info("клип #%d %s готов через %.0f с после момента", clip_id, m.login, timings["ready"])
         asyncio.create_task(self._source_preview(clip_dir))
 
+    async def process_external(self, clip_id: int, info: dict, detected_at: float):
+        """A ready-made viewer clip: download it, then the same path as any moment (video look, judge, speech, montage)."""
+        from types import SimpleNamespace
+
+        from .render import run_ffmpeg
+        row = self.store.clip(clip_id)
+        pid = row["project_id"] or self.default_project_id
+        cfg, ctx = self.cfg(pid), self.project_ctx(pid)
+        clip_dir = self.s.clips_dir / f"tc_{info['slug'][:40]}"
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        await topclips.download(self.http, info["slug"], clip_dir / "orig.mp4")
+        await run_ffmpeg(["-i", "orig.mp4", "-c", "copy", "-f", "mpegts", "src.ts"], clip_dir)
+        dur = float(info.get("duration") or 30)
+        now = time.time()
+        m = Moment(info["login"], now - dur, now - 1, row["score"], now - dur, now, [], {"source": "twitch_clip", "views": info["views"], "clip_title": info["title"]})
+        stream = LiveStream(info["login"], info.get("display") or info["login"], info["slug"], 0, info.get("game"), info["title"], info.get("avatar"))
+        ch = SimpleNamespace(stream=stream, project_id=pid, project_ids=[pid], recorder=None, started=now,
+                             detector=SimpleNamespace(history=[], last_score=row["score"]))
+        t = {"detected": detected_at, "buffered": time.time()}
+        await self._process_cut(clip_id, m, ch, pid, cfg, ctx, clip_dir, t, clip_dir / "src.ts", m.start, dur, 0)
+
+    async def topclips_loop(self):
+        """Every half hour: the best viewer clips of each project's category that we have not seen yet become candidates."""
+        await asyncio.sleep(120)
+        while True:
+            try:
+                if self.s.topclips:
+                    for project in self.store.projects():
+                        if project["game_name"]:
+                            await self.ingest_topclips(project)
+            except Exception:
+                log.exception("клипы зрителей: сбой")
+            await asyncio.sleep(max(self.s.topclips_interval_min, 5) * 60)
+
+    async def ingest_topclips(self, project: dict) -> int:
+        cfg = self.cfg(project["id"])
+        nodes = await topclips.fetch(self.http, project["game_name"], project["language"] or "RU")
+        blocked = set(self.s.blacklist)
+        new = 0
+        for n in nodes:
+            if new >= self.s.topclips_per_run:
+                break
+            login, slug = n["broadcaster"]["login"].lower(), n["slug"]
+            if n["viewCount"] < self.s.topclips_min_views or login in blocked or self.store.row("SELECT 1 AS x FROM viewer_clips WHERE slug = ? AND clip_id IS NOT NULL", slug):
+                continue
+            end = _iso_ts(n["createdAt"])
+            start = end - float(n["durationSeconds"])
+            ours = self.store.row("SELECT id FROM clips WHERE login = ? AND COALESCE(source, '') != 'twitch_clip' AND moment_start < ? AND moment_end > ? ORDER BY id DESC LIMIT 1", login, end + 5, start - 20)
+            self.store.execute("INSERT OR IGNORE INTO viewer_clips (slug, login, title, created, duration, views, curator, seen_at, views_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               slug, login, n["title"], end, n["durationSeconds"], n["viewCount"], None, time.time(), time.time())
+            if ours:
+                self.store.execute("UPDATE viewer_clips SET clip_id = ? WHERE slug = ?", ours["id"], slug)
+                continue
+            score = round(min(n["viewCount"] / 40, 30), 1)
+            clip_id = self.store.add(login, start, end, score)
+            self.store.update(clip_id, source="twitch_clip", project_id=project["id"], stream_title=n["title"],
+                              reasons={"twitch_clip": slug, "views": n["viewCount"], "title": n["title"]})
+            self.store.execute("UPDATE viewer_clips SET clip_id = ? WHERE slug = ?", clip_id, slug)
+            self.store.add_trace(clip_id, "detect", "Готовый клип зрителей Twitch", None, source="twitch_clip", views=n["viewCount"], duration=n["durationSeconds"], clip_title=n["title"], project=project["id"])
+            info = {"slug": slug, "login": login, "title": n["title"], "views": n["viewCount"], "duration": n["durationSeconds"], "display": n["broadcaster"].get("displayName"),
+                    "avatar": n["broadcaster"].get("profileImageURL"), "game": (n.get("game") or {}).get("name")}
+            self.enqueue(("ext", clip_id, info, time.time()), -score)
+            new += 1
+        if new:
+            log.info("клипы зрителей «%s»: новых кандидатов %d", project["name"], new)
+        return new
+
     async def _light_copy(self, clip_id: int, src: Path, trim: tuple, clip_dir: Path) -> Path | None:
         """A light 360p copy of the candidate window: what the video model looks at, and what a human can watch later if the moment is rejected."""
         out = clip_dir / "review.mp4"
@@ -880,7 +959,7 @@ class App:
         log.info("админка: http://%s:%d", self.s.admin_host, self.s.admin_port)
         workers = [self.render_worker() for _ in range(self.s.render_concurrency)]
         await asyncio.gather(server.serve(), self.discovery_loop(), self.detect_loop(), self.publisher.loop(),
-                             self.publisher.views_loop(), self.stats.loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
+                             self.publisher.views_loop(), self.stats.loop(), self.topclips_loop(), self.monitor.loop(), self.brain.crowd_loop(), self.brain.train_loop(), self.retention_loop(), self.backup_loop(), *workers)
 
     async def test(self, login: str, record_seconds: int, clip_seconds: int):
         """Record one channel for N seconds, then cut the last clip_seconds into a finished clip."""
