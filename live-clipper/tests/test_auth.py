@@ -1486,6 +1486,9 @@ def test_decision_trace_labels_and_calibration():
         assert "trace" not in c.get("/api/clips?limit=5").json()["items"][0], "the list stays light"
         # labels: only good | bad | null
         assert c.post(f"/api/clips/{cid}/label", json={"value": "maybe"}).status_code == 400
+        r = c.post(f"/api/clips/{cid}/label", json={"note": "  начало скучное, а концовка огонь  "}).json()
+        assert r["note"] == "начало скучное, а концовка огонь" and r["human"] is None, r
+        assert c.get("/api/scoring-audit?days=7").json()["notes"][0]["note"].startswith("начало скучное")
         assert c.post(f"/api/clips/{cid}/label", json={"value": "good"}).json()["human"] == "good"
         assert a.store.clip(cid)["human"] == "good" and a.store.clip(cid)["trace"][-1]["stage"] == "human"
         # review preview of a rejected moment is served without a rendered clip

@@ -865,14 +865,24 @@ def create_api(app: "App") -> FastAPI:
         return {"busy": busy, "queue": app.queue.qsize()}
 
     @api.post("/api/clips/{clip_id}/label")
-    async def label_clip(clip_id: int, value: str | None = Body(None, embed=True)):
-        """A human verdict on any clip, rejected ones included: 'good' or 'bad'. It is what the scoring is calibrated against."""
+    async def label_clip(clip_id: int, body: dict = Body()):
+        """A human verdict on any clip, rejected ones included: value 'good' | 'bad' | null, and a free comment. This is what the scoring is tuned against."""
         get_clip(clip_id)
-        if value not in (None, "good", "bad"):
-            raise HTTPException(400, "value: good | bad | null")
-        store.update(clip_id, human=value)
-        store.add_trace(clip_id, "human", {"good": "Человек: момент хороший", "bad": "Человек: момент слабый", None: "Оценка человека снята"}[value], value)
-        return {"ok": True, "human": value}
+        fields = {}
+        if "value" in body:
+            if body["value"] not in (None, "good", "bad"):
+                raise HTTPException(400, "value: good | bad | null")
+            fields["human"] = body["value"]
+            store.add_trace(clip_id, "human", {"good": "Человек: момент хороший", "bad": "Человек: момент слабый", None: "Оценка человека снята"}[body["value"]], body["value"])
+        if "note" in body:
+            note = str(body["note"] or "").strip()[:1000] or None
+            fields["human_note"] = note
+            if note:
+                store.add_trace(clip_id, "human", "Комментарий человека", None, note=note)
+        if fields:
+            store.update(clip_id, **fields)
+        c = store.clip(clip_id)
+        return {"ok": True, "human": c.get("human"), "note": c.get("human_note")}
 
     @api.get("/api/scoring-audit")
     async def scoring_audit(days: int = 7, project: int = 0):
@@ -917,6 +927,10 @@ def create_api(app: "App") -> FastAPI:
         if len(good) + len(bad) < 20:
             hints.append("Отмечайте клипы «хороший» и «слабый» (в том числе отсеянные): после 20 отметок я покажу, где судья расходится с вами.")
         out["hints"] = hints
+        notes = store.rows("SELECT id, login, title, status, human, human_note, judge, updated_at FROM clips WHERE human_note IS NOT NULL AND human_note != '' "
+                           + ("AND project_id = ? " if project else "") + "ORDER BY updated_at DESC, id DESC LIMIT 30", *([project] if project else []))
+        out["notes"] = [{"id": n["id"], "login": n["login"], "title": n["title"], "status": n["status"], "human": n["human"], "note": n["human_note"],
+                         "virality": (n["judge"] or {}).get("virality") if isinstance(n["judge"], dict) else None, "hook": (n["judge"] or {}).get("hook") if isinstance(n["judge"], dict) else None} for n in notes]
         return out
 
     @api.post("/api/clips/{clip_id}/reject")

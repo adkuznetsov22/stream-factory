@@ -97,6 +97,25 @@ function Timeline({ c }: { c: Clip }) {
       </div></li>; })}</ol>;
 }
 
+
+function Feedback({ c, onSaved }: { c: Clip; onSaved: () => void }) {
+  const { busy, run } = useAction(); const [note, setNote] = useState(c.human_note ?? "");
+  const rejected = c.status === "expired" || c.status === "rejected";
+  const set = (value: string | null) => run("label", () => api(`/api/clips/${c.id}/label`, { body: { value } })).then(() => onSaved());
+  return <div className="mt-3 rounded-xl border border-line bg-bg p-3">
+    <div className="text-sm font-semibold">Ваша оценка и комментарий</div>
+    <div className="mb-2 text-[11px] text-muted">{rejected ? "Этот момент система отсеяла. Если зря, нажмите «Зря отсеяли»." : "Это хороший клип или слабый?"} Оценки и комментарии настраивают отбор (Статистика → «Аудит оценки»).</div>
+    <div className="mb-2 grid grid-cols-2 gap-2">
+      <Button size="sm" variant={c.human === "good" ? "primary" : "ghost"} loading={busy === "label"} onClick={() => set(c.human === "good" ? null : "good")}>{rejected ? "Зря отсеяли" : "Хороший"}</Button>
+      <Button size="sm" variant={c.human === "bad" ? "primary" : "ghost"} loading={busy === "label"} onClick={() => set(c.human === "bad" ? null : "bad")}>{rejected ? "Отсеяли верно" : "Слабый"}</Button>
+    </div>
+    <Textarea rows={3} value={note} placeholder="Что не так или что хорошо: начало скучное, нет игрового момента, плашка путает, заголовок кликбейтный…" onChange={(e) => setNote(e.target.value)} />
+    <div className="mt-2 flex items-center gap-2"><Button size="sm" variant="primary" disabled={note.trim() === (c.human_note ?? "")} loading={busy === "note"}
+      onClick={() => run("note", () => api(`/api/clips/${c.id}/label`, { body: { note } }), "Комментарий сохранён").then(() => onSaved())}>Сохранить комментарий</Button>
+      {c.human_note && note.trim() === c.human_note && <span className="text-[11px] text-ok">сохранён</span>}</div>
+  </div>;
+}
+
 function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChanged: () => void }) {
   const { data: c, setData, reload } = useApi<Clip>(`/api/clips/${id}`);
   const { busy, run } = useAction(); const [hd, setHd] = useState(false); const [scheduleAt, setScheduleAt] = useState("");
@@ -153,12 +172,9 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
             : c.status === "expired" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-fg">Отсеян автоматически</b>{c.error}<span className="mt-2 block text-xs">Видео для него не собиралось. Пороги отсева меняются в «Настройках → Очередь и рассылка».</span></span>
             : c.status === "error" && c.error ? <span className="px-6 text-center"><b className="mb-1 block text-err">Не удалось собрать</b>{c.error}</span>
             : "файл удалён по сроку хранения"}</div>}
+        <Feedback key={c.id} c={c} onSaved={reload} />
       </div>
       <div className="min-w-0">
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-xs text-muted">Ваша оценка момента:</span>
-          {([["good", c.status === "expired" ? "Зря отсеяли" : "Хороший"], ["bad", c.status === "expired" ? "Отсеяли верно" : "Слабый"]] as const).map(([v, l]) =>
-            <Button key={v} size="sm" variant={c.human === v ? "primary" : "ghost"} loading={busy === "label"} onClick={() => run("label", () => api(`/api/clips/${c.id}/label`, { body: { value: c.human === v ? null : v } })).then(() => reload())}>{l}</Button>)}
-          <span className="text-[11px] text-muted">по этим отметкам видно, где судья ошибается (Статистика → «Аудит оценки»)</span></div>
         <Segmented value={tab} onChange={setTab} options={[{ value: "post", label: "Публикация" }, { value: "edit", label: "Монтаж" }, { value: "why", label: "Почему нарезан" }, { value: "trace", label: "Хронология решений" }]} />
         {tab === "trace" && <Timeline c={c} />}
         {tab === "post" && <div className="mt-4 space-y-4">
