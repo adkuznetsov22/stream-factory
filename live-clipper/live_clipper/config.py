@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     dedup_window: float = 25.0
     max_targets_per_clip: int = 3
     review_ttl_min: float = 120
+    trust_detector_score: float = 0.0     # from this detector score the judge's virality and hook no longer reject a clip (0 = off)
     auto_skip_virality: float = 40
     usd_rub: float = 95.0
     process_min_score: float = 8.0
@@ -148,7 +149,7 @@ EDITABLE = [
     "max_streams", "trigger_score", "cooldown", "warmup_seconds", "reaction_delay", "clip_before", "clip_after",
     "layout", "subtitles", "mask_subtitles", "hashtags", "openrouter_api_key", "openrouter_model", "judge_model", "openai_api_key", "openai_judge_model", "model_trigger", "train_hours", "publish_paused",
     "max_publish_age_min", "retention_hours", "retention_published_hours", "retention_source_hours", "alerts_chat_id",
-    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model", "scan_logins", "scan_interval_s", "scan_min_score", "digest_hour", "topclips", "topclips_min_views", "topclips_per_run", "topclips_interval_min", "stats_provider", "stats_api_key", "stats_interval_min", "stats_days", "stats_daily_cap",
+    "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "trust_detector_score", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model", "scan_logins", "scan_interval_s", "scan_min_score", "digest_hour", "topclips", "topclips_min_views", "topclips_per_run", "topclips_interval_min", "stats_provider", "stats_api_key", "stats_interval_min", "stats_days", "stats_daily_cap",
 ]
 SECRET_FIELDS = {"openai_api_key", "openrouter_api_key", "stats_api_key", "bot_token", "access_token", "client_secret", "refresh_token"}
 

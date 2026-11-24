@@ -669,7 +669,7 @@ class App:
             meta["cost_video"] = vid["cost"]
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
-        skip = None if row["manual"] else self.skip_reason(verdict, cfg)
+        skip = None if row["manual"] else self.skip_reason(verdict, cfg, row["score"])
         tr("decision", "Решение по оценке судьи", "reject" if skip else "pass", rule=skip or ("ручной клип: пороги не применяются" if row["manual"] else "пороги пройдены"),
            virality=(verdict or {}).get("virality"), need_virality=cfg.auto_skip_virality, hook=(verdict or {}).get("hook"), need_hook=cfg.min_hook)
         if shadow:
@@ -920,15 +920,17 @@ class App:
         except Exception:
             log.warning("не удалось сделать превью исходника %s", clip_dir.name)
 
-    def skip_reason(self, verdict: dict | None, cfg: Settings | None = None) -> str | None:
-        """Weak or unsafe clips are dropped before the expensive render."""
+    def skip_reason(self, verdict: dict | None, cfg: Settings | None = None, detector_score: float | None = None) -> str | None:
+        """Weak or unsafe clips are dropped before the expensive render. A strong detector signal (chat and sound) outweighs the judge's score:
+        the human labels agreed with the detector far more often than with the judge."""
         cfg = cfg or self.s
         if not verdict:
             return None
         v, hook = verdict.get("virality"), verdict.get("hook")
-        if v is not None and v < cfg.auto_skip_virality:
+        trusted = bool(cfg.trust_detector_score and detector_score is not None and detector_score >= cfg.trust_detector_score)
+        if v is not None and v < cfg.auto_skip_virality and not trusted:
             return f"слабый клип: оценка судьи {v:.0f} ниже порога {cfg.auto_skip_virality:.0f}"
-        if hook is not None and hook < cfg.min_hook:
+        if hook is not None and hook < cfg.min_hook and not trusted:
             return f"слабый хук: {hook:.0f} из 10, начало не цепляет"
         for cat, item in (verdict.get("safety") or {}).items():
             if cat in ("sexual", "minors", "hate", "violence_real") and (item or {}).get("level", 0) >= 3:

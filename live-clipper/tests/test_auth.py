@@ -615,6 +615,11 @@ def test_quality_gates():
     with tempfile.TemporaryDirectory() as tmp:
         a, c = make(tmp)
         assert a.skip_reason(None) is None
+        a.s.trust_detector_score = 8.0
+        assert a.skip_reason({"virality": 20, "hook": 2}, a.s, 9.5) is None, "a strong detector signal outweighs a weak judge score"
+        assert "слабый клип" in a.skip_reason({"virality": 20, "hook": 9}, a.s, 6.0) and "слабый клип" in a.skip_reason({"virality": 20, "hook": 9}, a.s)
+        assert "небезопасно" in a.skip_reason({"virality": 20, "hook": 2, "safety": {"sexual": {"level": 3}}}, a.s, 50.0), "safety is never outweighed"
+        a.s.trust_detector_score = 0.0
         assert "слабый клип" in a.skip_reason({"virality": 20, "hook": 9})
         assert "слабый хук" in a.skip_reason({"virality": 80, "hook": 3})
         assert "небезопасно" in a.skip_reason({"virality": 80, "hook": 8, "safety": {"sexual": {"level": 3}}})
