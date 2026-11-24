@@ -2085,6 +2085,8 @@ def test_carousel_and_minimal_tags():
         a.store.update_project(pid, overrides={"hashtags": ["#кс2", "#мажор"]})
         tags = a.publisher.tags_for(a.store.clip(clips[0]), a.store.target(ts[0]))
         assert tags == ["#кс2", "#мажор", "#nick", "#NIP", "#M80"], tags
+        nx = c.get(f"/api/carousel/next?project={pid}").json()["next"]
+        assert nx and nx["id"] in ts and nx["name"].startswith("acc"), nx
         print("ok: carousel, minimal tags")
 
 

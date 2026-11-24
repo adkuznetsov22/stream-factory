@@ -80,7 +80,7 @@ export type Clip = {
   subs?: { start: number; end: number; text: string }[]; transcript?: string; stream_title?: string;
   posts?: Record<number, { title: string; caption: string }>;
   trace?: { t: number; stage: string; title: string; verdict: string | null; detail: Record<string, any> | null }[];
-  has_review?: boolean; human?: string | null; human_note?: string | null;
+  has_review?: boolean; human?: string | null; human_note?: string | null; project_id?: number | null;
 };
 
 export function scopeStatus(s: Status | null, project: number): Status | null {

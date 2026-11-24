@@ -870,6 +870,13 @@ def create_api(app: "App") -> FastAPI:
                 "min_score": app.s.scan_min_score, "usd_today": round(app.scan_usd[0], 2) if app.scan_usd[1] == time.strftime("%Y-%m-%d", time.gmtime()) else 0.0,
                 "found_today": store.row("SELECT COUNT(*) AS n FROM clips WHERE source = 'scan' AND created_at > ?", time.time() - 86400)["n"]}
 
+    @api.get("/api/carousel/next")
+    def carousel_next(project: int = 0):
+        """Which account the carousel would take next for this project (shown on the publish button)."""
+        ids = app.publisher.carousel_pick(project or None, 1)
+        t = store.target(ids[0]) if ids else None
+        return {"next": {"id": t["id"], "name": t["name"]} if t else None}
+
     @api.get("/api/digest")
     async def digest(hours: float = 24):
         return {"text": app.monitor.digest(max(1.0, min(hours, 168.0)))}

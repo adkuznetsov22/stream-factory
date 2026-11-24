@@ -126,10 +126,12 @@ function Feedback({ c, onSaved }: { c: Clip; onSaved: () => void }) {
   </div>;
 }
 
-function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChanged: () => void }) {
+function Detail({ id, targets, onChanged, onNext }: { id: number; targets: any[]; onChanged: () => void; onNext: () => void }) {
   const { data: c, setData, reload } = useApi<Clip>(`/api/clips/${id}`);
   const { busy, run } = useAction(); const [hd, setHd] = useState(false); const [scheduleAt, setScheduleAt] = useState("");
   const [tab, setTab] = useState<"post" | "edit" | "why" | "trace">("post");
+  const [nextAcc, setNextAcc] = useState<string | null>(null); const [showSchedule, setShowSchedule] = useState(false);
+  useEffect(() => { if (c?.project_id == null) return; api<{ next: { name: string } | null }>(`/api/carousel/next?project=${c.project_id}`).then((r) => setNextAcc(r.next?.name.replace(/^TikTok\s+/, "") ?? null)).catch(() => setNextAcc(null)); }, [c?.project_id, c?.publications?.length]);
   const [meta, setMeta] = useState({ title: "", description: "" });
   const [edit, setEdit] = useState<any>(null);
   const [subs, setSubs] = useState<{ start: number; end: number; text: string }[]>([]);
@@ -156,8 +158,8 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
         await api(`/api/publications/${p.id}/schedule`, { body: { scheduled_at: at } });
     }
     return r;
-  }, scheduleAt ? "Поставлено в очередь на выбранное время" : "Поставлено в очередь публикации").then((r) => { if (r) { setData(r); onChanged(); } });
-  const reject = () => run("rej", () => api(`/api/clips/${c.id}/reject`, { body: {} }), "Отклонён").then(() => { reload(); onChanged(); });
+  }, scheduleAt ? "Поставлено в очередь на выбранное время" : "Поставлено в очередь публикации").then((r) => { if (r) { setData(r); onNext(); onChanged(); } });
+  const reject = () => run("rej", () => api(`/api/clips/${c.id}/reject`, { body: {} }), "Отклонён").then(() => { onNext(); onChanged(); });
   const render = () => run("render", () => api<Clip>(`/api/clips/${c.id}/render`, { body: { ...edit, subs } }), "Пересобираю клип").then((r) => { if (r) { setData(r); onChanged(); } });
   const pubFor = (tid: number) => c.publications.find((p) => p.target_id === tid);
   const rendering = ["rendering", "detected"].includes(c.status);
@@ -196,7 +198,7 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2"><span className="text-xs font-medium text-muted">Куда публикуем</span>
               <Segmented value={carousel ? "c" : "m"} onChange={(v) => setCarousel(v === "c")} options={[{ value: "c", label: "Карусель (по кругу)" }, { value: "m", label: "Выбрать вручную" }]} /></div>
-            {carousel && <div className="mb-2 rounded-lg bg-bg p-3 text-xs text-muted">Клип уйдёт на следующий по кругу аккаунт TikTok проекта: на тот, что публиковал дольше всех. Один видео, один аккаунт, дальше следующий. Аккаунты на паузе, с исчерпанным лимитом или в тихих часах пропускаются. Другие площадки (Telegram, VK, YouTube) отметьте ниже.</div>}
+            {carousel && <div className="mb-2 rounded-lg bg-bg px-3 py-2 text-sm">{nextAcc ? <>Следующий по кругу: <b>@{nextAcc}</b></> : <span className="text-warn">Нет свободных аккаунтов: все на паузе или исчерпали лимит</span>}</div>}
             {targets.length === 0 ? <div className="text-sm text-muted">Площадок нет — добавьте во вкладке «Площадки».</div> :
               <div className="space-y-2">{targets.filter((t) => !carousel || t.kind !== "tiktok_bridge" || pubFor(t.id)).map((t) => { const p = pubFor(t.id); const post = c.posts?.[t.id];
                 return <div key={t.id} className="rounded-lg border border-line bg-bg p-3">
@@ -211,14 +213,21 @@ function Detail({ id, targets, onChanged }: { id: number; targets: any[]; onChan
                     <pre className="mt-2 whitespace-pre-wrap font-sans text-fg">{post.caption}</pre></details>}
                 </div>; })}</div>}
           </div>
-          <div className="flex flex-wrap gap-2 border-t border-line pt-4">
-            <label className="flex items-center gap-1.5 text-[11px] text-muted" title="Оставьте пустым, чтобы опубликовать как можно скорее. Работает для TikTok через DeadSouls (до 29 дней).">время
-              <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="h-9 rounded-lg border border-line bg-bg px-2 text-xs" /></label>
-            <Button variant="primary" icon={<Send className="size-4" />} disabled={!c.has_file || !sel.length || rendering} loading={busy === "pub"} onClick={publish}>Опубликовать <kbd className="ml-1 text-[10px] opacity-70">P</kbd></Button>
-            <a href={`/api/clips/${c.id}/package`} download title="Видео и готовый текст одним файлом для ручной публикации в TikTok и Instagram"><Button icon={<Download className="size-4" />} disabled={!c.has_file}>Пакет для TikTok / Reels</Button></a>
+        </div>}
+        {tab === "post" && <div className="sticky bottom-0 z-10 -mx-1 mt-4 border-t border-line bg-panel/95 px-1 py-3 backdrop-blur">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" icon={<Send className="size-4" />} disabled={!c.has_file || rendering || (carousel ? !nextAcc && !sel.length : !sel.length)} loading={busy === "pub"} onClick={publish}>
+              {carousel ? (nextAcc ? `Опубликовать на @${nextAcc}` : "Опубликовать") : `Опубликовать (${sel.length})`} <kbd className="ml-1 text-[10px] opacity-70">P</kbd></Button>
             {c.status !== "rejected" ? <Button variant="danger" icon={<X className="size-4" />} loading={busy === "rej"} onClick={reject}>Отклонить <kbd className="ml-1 text-[10px] opacity-70">R</kbd></Button>
               : <Button icon={<RotateCcw className="size-4" />} onClick={() => run("restore", () => api<Clip>(`/api/clips/${c.id}/restore`, { body: {} })).then((x) => x && setData(x))}>Вернуть</Button>}
+            <Button variant="ghost" onClick={onNext}>Дальше <kbd className="ml-1 text-[10px] opacity-70">J</kbd></Button>
+            <span className="flex-1" />
+            <button className="text-xs text-muted hover:text-fg" onClick={() => setShowSchedule(!showSchedule)}>{scheduleAt ? "Отложено" : "Отложить…"}</button>
+            <a className="text-xs text-muted hover:text-fg" href={`/api/clips/${c.id}/package`} download title="Видео и готовый текст одним файлом для ручной публикации">Скачать пакет</a>
           </div>
+          {showSchedule && <div className="mt-2 flex items-center gap-2 text-xs text-muted">Опубликовать в:
+            <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="h-9 rounded-lg border border-line bg-bg px-2 text-xs" />
+            {scheduleAt && <button className="hover:text-fg" onClick={() => setScheduleAt("")}>сбросить</button>} <span>пусто = как можно скорее</span></div>}
         </div>}
         {tab === "edit" && edit && <div className="mt-4 space-y-4">
           {!c.has_source ? <div className="rounded-lg bg-bg p-4 text-sm text-muted">Исходник уже удалён по сроку хранения (настройка «Хранить исходники»). Можно менять только текст.</div> : <>
@@ -318,7 +327,7 @@ export default function Clips() {
             onToggle={() => setSel((p) => { const n = new Set(p); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />)}
         {items.length > 0 && <div className="p-3 text-center text-[11px] text-muted">J / K — следующий / предыдущий · P — опубликовать · R — отклонить</div>}
       </Card>
-      <div className="min-h-0 overflow-y-auto">{current ? <Detail key={current} id={current} targets={targets.data?.targets ?? []} onChanged={list.reload} />
+      <div className="min-h-0 overflow-y-auto">{current ? <Detail key={current} id={current} targets={targets.data?.targets ?? []} onChanged={list.reload} onNext={() => { const i = items.findIndex((x) => x.id === current); const nx = items[i + 1] ?? items[i - 1]; nav(nx ? `/clips/${nx.id}` : "/clips"); }} />
         : <Card><CardHeader title="Выберите клип" /><div className="p-4 text-sm text-muted"><Copy className="inline size-4" /> Клип откроется здесь.</div></Card>}</div>
     </div>
     <Modal open={pubOpen} onClose={() => setPubOpen(false)} title={`Опубликовать выбранные (${sel.size})`}>
