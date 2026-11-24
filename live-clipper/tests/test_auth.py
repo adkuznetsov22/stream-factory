@@ -2090,6 +2090,12 @@ def test_carousel_and_minimal_tags():
         a.store.update_project(pid, overrides={"hashtags": ["#кс2", "#мажор"]})
         tags = a.publisher.tags_for(a.store.clip(clips[0]), a.store.target(ts[0]))
         assert tags == ["#кс2", "#мажор", "#nick", "#NIP", "#M80"], tags
+        noctx = {**a.store.clip(clips[0]), "edit": {}, "meta": {"title": "Ace", "description": "FaZe против GOSH на Mirage"}}
+        assert a.publisher.tags_for(noctx, a.store.target(ts[0])) == ["#кс2", "#мажор", "#nick", "#FaZe", "#GOSH"], "teams are read from the text when there is no plaque"
+        # captions of one clip differ per account: a title AND a description variant
+        meta = {"title": "Т0", "description": "Д0", "alt_titles": ["Т1", "Т2"], "alt_descriptions": ["Д1", "Д2"]}
+        got = {a.publisher.pick_variant(i, {"meta": meta})[1]["meta"]["title"] + "/" + a.publisher.pick_variant(i, {"meta": meta})[1]["meta"]["description"] for i in range(3)}
+        assert got == {"Т0/Д0", "Т1/Д1", "Т2/Д2"}, got
         nx = c.get(f"/api/carousel/next?project={pid}").json()["next"]
         assert nx and nx["id"] in ts and nx["name"].startswith("acc"), nx
         print("ok: carousel, minimal tags")

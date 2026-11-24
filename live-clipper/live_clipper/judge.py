@@ -46,6 +46,7 @@ banners — области с рекламой букмекеров, казин�
  "overlay": "текст-хук на видео до 40 символов, без кавычек: грамотная законченная фраза по-русски (не обрывок речи), без мата и сексуальных слов",{context_field}
  "title": "заголовок до 80 символов, интригует, без кликбейт-лжи",
  "alt_titles": ["другой заголовок до 80 символов с иным углом (вопрос или недосказанность)", "третий вариант с иным углом (эмоция или цифра)"],
+ "alt_descriptions": ["то же описание другими словами, 1-2 предложения, без повтора формулировок основного", "третья формулировка с иным акцентом"],
  "description": "1 предложение",
  "safety": {{"категория": {{"level": 0-3, "evidence": "что именно"}}}},
  "banners": ["C2:E3"],
@@ -144,6 +145,8 @@ async def judge(client: httpx.AsyncClient, s: Settings, src: Path, t0: float, t1
     out["context"] = re.sub(r"[^\w\s.,:·+%№/-]", "", str(out.get("context") or "")).strip()[:40]
     alts = out.get("alt_titles")
     out["alt_titles"] = [str(x).strip()[:100] for x in alts if str(x).strip()][:2] if isinstance(alts, list) else []
+    ad = out.get("alt_descriptions")
+    out["alt_descriptions"] = [str(x).strip()[:300] for x in ad if str(x).strip()][:2] if isinstance(ad, list) else []
     out["model"] = model
     out["cost"] = (body.get("usage") or {}).get("cost")
     return out

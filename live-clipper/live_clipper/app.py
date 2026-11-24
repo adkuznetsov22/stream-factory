@@ -659,6 +659,8 @@ class App:
             edit["overlay"] = meta["overlay"]
             if verdict.get("alt_titles"):
                 meta["alt_titles"] = verdict["alt_titles"]
+            if verdict.get("alt_descriptions"):
+                meta["alt_descriptions"] = verdict["alt_descriptions"]
             if ctx.get("want_context") and verdict.get("context"):
                 edit["context"] = verdict["context"]
             if verdict.get("trim"):

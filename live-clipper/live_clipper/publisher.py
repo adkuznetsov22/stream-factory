@@ -338,6 +338,9 @@ class Publisher:
         variant = pub_id % len(titles)
         if variant:
             meta["title"] = titles[variant]
+            alts = [x for x in meta.get("alt_descriptions") or [] if x]
+            if len(alts) >= variant:
+                meta["description"] = alts[variant - 1]
         return variant, {**clip, "meta": meta}
 
     def tags_for(self, clip: dict, t: dict) -> list[str]:
@@ -347,6 +350,9 @@ class Publisher:
         if self.app.project_ctx(clip.get("project_id")).get("want_context"):
             tags.append("#" + re.sub(r"\W", "", clip["login"]))
             ctx = ((clip.get("edit") or {}).get("context") or "")
+            if not re.search(r"\bvs\b", ctx, re.IGNORECASE):   # the plaque may be missing: the teams are usually named in the text itself ("FaZe vs GOSH", "NAVI против Spirit")
+                m = re.search(r"\b([A-Za-z][\w.]{1,19})\s+(?:vs\.?|против)\s+([A-Za-z][\w.]{1,19})", f"{(clip.get('meta') or {}).get('title', '')} {(clip.get('meta') or {}).get('description', '')}", re.IGNORECASE)
+                ctx = f"{m.group(1)} vs {m.group(2)}" if m else ""
             for side in re.split(r"\s+vs\.?\s+", ctx, flags=re.IGNORECASE)[:2] if re.search(r"\bvs\b", ctx, re.IGNORECASE) else []:
                 name = re.sub(r"[\d:·.,|()\-–—]+$", "", re.sub(r"^[\d:·.,|()\-–—\s]+", "", side)).strip()
                 name = re.sub(r"\s*[·|].*$", "", name).strip()
