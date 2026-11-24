@@ -796,7 +796,7 @@ class App:
             self.store.add_trace(clip_id, "detect", "Готовый клип зрителей Twitch", None, source="twitch_clip", views=n["viewCount"], duration=n["durationSeconds"], clip_title=n["title"], project=project["id"])
             info = {"slug": slug, "login": login, "title": n["title"], "views": n["viewCount"], "duration": n["durationSeconds"], "display": n["broadcaster"].get("displayName"),
                     "avatar": n["broadcaster"].get("profileImageURL"), "game": (n.get("game") or {}).get("name")}
-            self.enqueue(("ext", clip_id, info, time.time()), -score)
+            self.enqueue(("ext", clip_id, info, time.time()), 1 - score / 100)   # after every live moment: fresh content goes first
             new += 1
         if new:
             log.info("клипы зрителей «%s»: новых кандидатов %d", project["name"], new)

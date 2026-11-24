@@ -1979,6 +1979,9 @@ def test_viewer_clips_become_candidates_and_virality_tier():
         nodes.append({**nodes[0], "slug": "s9", "viewCount": 700, "broadcaster": {"login": "streamer9", "displayName": "S9", "profileImageURL": None}})
         assert asyncio.run(a.ingest_topclips(a.store.project(pid))) == 1, "a new clip appears on the next run"
         assert a.queue.qsize() == 3
+        live = a.store.add("streamer0", 0, 1, 4.0)
+        a.enqueue(("new", live, None, time.time()), -4.0)
+        assert a.queue.get_nowait()[2][1] == live, "a live moment is processed before any ready-made viewer clip"
         # a quality tier through the account policy: a premium account takes only clips the judge liked, a volume account takes more
         t = a.store.add_target(kind="tiktok_bridge", name="premium", config={"account_id": "P"}, project_id=pid)
         t2 = a.store.add_target(kind="tiktok_bridge", name="volume", config={"account_id": "V"}, project_id=pid)

@@ -24,7 +24,7 @@ PANEL = os.environ.get("CLIPPER_URL", "").rstrip("/")
 PANEL_TOKEN = os.environ.get("CLIPPER_BRIDGE_TOKEN", "")
 DS_KEY = os.environ.get("DEADSOULS_TIKTOK_API_KEY", "")
 BRIDGE_ID = (os.environ.get("BRIDGE_ID") or socket.gethostname() or "main")[:60]
-POLL_SEC, JOB_TIMEOUT_SEC = 20, 1800
+POLL_SEC, JOB_TIMEOUT_SEC = 5, 1800
 
 
 def panel(method: str, path: str, body: dict | None = None):

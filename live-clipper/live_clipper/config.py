@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     topclips: bool = True                  # ready-made viewer clips of the project category are an extra supply of moments
     topclips_min_views: int = 150
     topclips_per_run: int = 12
-    topclips_interval_min: int = 30
+    topclips_interval_min: int = 10
     video_judge: bool = True               # a video model writes an event log of the candidate before the judge scores it
     video_model: str = "google/gemini-2.5-flash"
     shadow_rate: float = 0.1             # share of detector-rejected moments that the judge still scores (calibration sample)
