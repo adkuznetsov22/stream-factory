@@ -316,9 +316,10 @@ def _video_filter(s: Settings, spec: RenderSpec, clip_dir: Path) -> tuple[str, i
         (clip_dir / "context.txt").write_text(spec.context.strip(), encoding="utf-8")
         filters.append(f"drawtext=fontfile={font}:textfile=context.txt:fontsize=38:fontcolor=white:box=1:boxcolor=0x1d4ed8@0.85:"
                        f"boxborderw=14:x=(w-text_w)/2:y=64")
-    (clip_dir / "credit.txt").write_text(spec.credit, encoding="utf-8")
-    filters.append(f"drawtext=fontfile={font}:textfile=credit.txt:fontsize=40:fontcolor=white@0.85:"
-                   f"shadowcolor=black:shadowx=3:shadowy=3:x=(w-text_w)/2:y=h-150")
+    if spec.credit:
+        (clip_dir / "credit.txt").write_text(spec.credit, encoding="utf-8")
+        filters.append(f"drawtext=fontfile={font}:textfile=credit.txt:fontsize=40:fontcolor=white@0.85:"
+                       f"shadowcolor=black:shadowx=3:shadowy=3:x=(w-text_w)/2:y=h-150")
     if spec.subtitles and spec.lines:
         build_ass(spec.lines, clip_dir / "subs.ass", spec.trim_start, spec.trim_end, sub_margin, s.mask_subtitles, family)
         filters.append(f"ass=subs.ass:fontsdir={Path(font).parent}")

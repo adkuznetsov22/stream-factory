@@ -533,7 +533,7 @@ class App:
         layout = e.get("layout") or prof.get("layout") or cfg.layout
         return RenderSpec(
             trim_start=e["trim_start"], trim_end=e["trim_end"], overlay=e.get("overlay", ""), context=e.get("context", ""),
-            credit=f"twitch.tv/{clip['login']}", layout=layout,
+            credit="" if e.get("no_credit") else f"twitch.tv/{clip['login']}", layout=layout,
             facecam=e.get("facecam") or prof.get("facecam"),
             subtitles=e.get("subtitles", self.s.subtitles), lines=clip["subs"] or [],
             blur=e.get("blur") or [], mute=e.get("mute") or [], teaser=e.get("teaser") if cfg.cold_open else None,
@@ -629,9 +629,10 @@ class App:
             meta = {k: clean(v) for k, v in fallback(st.display_name, transcript, ctx["topic"]).items()}
         else:
             meta_task = asyncio.create_task(make_meta(self.http, self.s, m.login, st.display_name, st.title, transcript, m.chat, ctx))
+        no_credit = (not cfg.video_credit) or bool(cfg.credit_ab and clip_id % 2 == 0)
         short = bool(cfg.short_ab and clip_id % 2 == 1)
         ctx = {**ctx, "short": short}
-        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "", **({"ab": "short" if short else "long"} if cfg.short_ab else {}), **({"broadcast": vid["broadcast"]} if vid and vid.get("broadcast") else {}),
+        edit = {"trim_start": round(trim[0], 2), "trim_end": round(trim[1], 2), "overlay": "", **({"ab": "short" if short else "long"} if cfg.short_ab else {}), **({"no_credit": True} if no_credit else {}), **({"credit_arm": "без подписи в видео" if no_credit else "с подписью в видео"} if cfg.credit_ab else {}), **({"broadcast": vid["broadcast"]} if vid and vid.get("broadcast") else {}),
                 "subtitles": self.s.subtitles, "subs_range": [trim[0], trim[1]], "src_wall": src_wall}
         hype = [[round(sec - src_wall, 1), score] for sec, score, *_ in ch.detector.history
                 if src_wall <= sec <= src_wall + src_dur]

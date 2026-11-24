@@ -2246,3 +2246,20 @@ def test_official_feed_is_marked_and_kept_out_of_auto():
 
 
 test_official_feed_is_marked_and_kept_out_of_auto()
+
+
+def test_credit_experiment():
+    from live_clipper import render as R
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        base = {"id": 1, "login": "nick", "project_id": a.default_project_id, "subs": [], "edit": {"trim_start": 0.0, "trim_end": 20.0}}
+        assert a.spec(base).credit == "twitch.tv/nick"
+        assert a.spec({**base, "edit": {**base["edit"], "no_credit": True}}).credit == ""
+        vf, _ = R._video_filter(Settings(), R.RenderSpec(trim_start=0, trim_end=20, overlay="", credit=""), Path(tmp))
+        assert "credit.txt" not in vf, "no credit text is drawn when the credit is switched off"
+        vf, _ = R._video_filter(Settings(), R.RenderSpec(trim_start=0, trim_end=20, overlay="", credit="twitch.tv/x"), Path(tmp))
+        assert "credit.txt" in vf
+        print("ok: credit experiment")
+
+
+test_credit_experiment()
