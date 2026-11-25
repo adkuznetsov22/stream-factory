@@ -2334,3 +2334,26 @@ def test_nan_does_not_break_reports():
 
 
 test_nan_does_not_break_reports()
+
+
+def test_stale_buffer_is_cleaned():
+    import os
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        old, active, fresh = (a.s.buffer_dir / n for n in ("gone", "live", "recent"))
+        for d in (old, active, fresh):
+            d.mkdir(parents=True)
+            (d / "r001_00000001.ts").write_bytes(b"x" * 1000)
+        past = time.time() - 7200
+        os.utime(old / "r001_00000001.ts", (past, past))
+        os.utime(active / "r001_00000001.ts", (past, past))
+        a.channels["live"] = object()
+        a.cleanup()
+        assert not old.exists(), "the buffer of a stream that is no longer recorded is removed"
+        assert active.exists(), "the buffer of a stream being recorded stays, even when quiet"
+        assert fresh.exists(), "a buffer written to a moment ago stays"
+        print("ok: stale buffer cleaned")
+
+
+test_stale_buffer_is_cleaned()

@@ -1060,6 +1060,16 @@ class App:
                     removed += 1
         if removed:
             log.info("очистка: удалено %d старых клипов", removed)
+        freed = 0
+        if self.s.buffer_dir.exists():   # a stream that is no longer recorded leaves its rolling buffer behind: that once filled the whole disk
+            for d in self.s.buffer_dir.iterdir():
+                if d.is_dir() and d.name not in self.channels:
+                    files = [f for f in d.rglob("*") if f.is_file()]
+                    if now - max((f.stat().st_mtime for f in files), default=0) > 1800:
+                        freed += sum(f.stat().st_size for f in files)
+                        shutil.rmtree(d, ignore_errors=True)
+        if freed:
+            log.info("очистка: убран буфер записи неактивных стримов, %.1f ГБ", freed / 1e9)
         self.store.execute("DELETE FROM features WHERE sec < ?", now - self.s.feature_days * 86400)
         self.monitor.sample_disk()
 

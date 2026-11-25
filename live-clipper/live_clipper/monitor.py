@@ -142,7 +142,7 @@ class Monitor:
                         self.alert(f"rec:{login}", f"Запись {login} не идёт больше 90 с (переподключаюсь)")
                 self.app.publisher.expire_stale()
                 d = self.disk()
-                if d["free_gb"] < 10:
+                if d["free_gb"] < 20:
                     self.alert("disk", f"Мало места: свободно {d['free_gb']} ГБ")
             except Exception:
                 log.exception("monitor failed")
