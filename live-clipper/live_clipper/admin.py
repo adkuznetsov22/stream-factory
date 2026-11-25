@@ -770,6 +770,43 @@ def create_api(app: "App") -> FastAPI:
             store.update(clip_id, status="ready")
         return await clip(clip_id)
 
+    @api.get("/api/clips-package")
+    def clips_package(ids: str = "", today: int = 0, limit: int = 20):
+        """Several clips for manual posting in one zip: each video with its caption. `today=1` takes the day's best ready clips that have not been posted."""
+        import tempfile
+        import zipfile
+
+        from starlette.background import BackgroundTask
+        from starlette.responses import FileResponse
+
+        limit = max(1, min(limit, 40))
+        if today:
+            rows = store.rows("SELECT id FROM clips WHERE status = 'ready' AND path IS NOT NULL AND created_at > ? AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = clips.id AND p.status = 'done') "
+                              "ORDER BY COALESCE(json_extract(judge, '$.virality'), score * 5) DESC LIMIT ?", time.time() - 86400, limit)
+            want = [r["id"] for r in rows]
+        else:
+            want = [int(x) for x in ids.split(",") if x.strip().isdigit()][:limit]
+        tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+        n = 0
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            for cid in want:
+                c = store.clip(cid)
+                if not c or not c["path"] or not Path(c["path"]).exists():
+                    continue
+                meta = c.get("meta") or {}
+                tags = " ".join(app.publisher.tags_for(c, {}))
+                q = (c.get("edit") or {}).get("question")
+                caption = f"{meta.get('title') or c.get('title') or ''}\n\n{meta.get('description') or ''}\n" + (f"\n{q}\n" if q else "") + f"\n{tags}\n"
+                z.write(c["path"], f"clip_{cid}.mp4")
+                z.writestr(f"clip_{cid}.txt", caption)
+                n += 1
+            z.writestr("README.txt", "Каждый клип: видео clip_N.mp4 и подпись clip_N.txt. Загружайте разные клипы на разные аккаунты, один клип не публикуйте на много аккаунтов подряд.\n")
+        tmp.close()
+        if not n:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise HTTPException(404, "нет клипов с файлами для пакета")
+        return FileResponse(tmp.name, media_type="application/zip", filename=f"clips_{n}.zip", background=BackgroundTask(lambda: Path(tmp.name).unlink(missing_ok=True)))
+
     @api.get("/api/clips/{clip_id}/package")
     def clip_package(clip_id: int):
         """Everything for a manual post (TikTok, Instagram Reels): the video plus a ready caption in one zip."""

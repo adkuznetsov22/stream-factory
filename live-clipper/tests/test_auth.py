@@ -2391,3 +2391,31 @@ def test_failed_post_keeps_its_file():
 
 
 test_failed_post_keeps_its_file()
+
+
+def test_batch_package_zip():
+    import io
+    import time
+    import zipfile
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        login(c, "admin", "owner-pass-1")
+        d = a.s.clips_dir / "x"; d.mkdir(parents=True); (d / "clip.mp4").write_bytes(b"video")
+        ids = []
+        for i, v in enumerate((40, 90, 60)):
+            cid = a.store.add("nick", 0, 1, 5.0)
+            a.store.update(cid, status="ready", project_id=a.default_project_id, path=str(d / "clip.mp4"), created_at=time.time(), judge={"virality": v},
+                           meta={"title": f"Заголовок {i}", "description": "Описание"}, edit={})
+            ids.append(cid)
+        r = c.get("/api/clips-package?today=1&limit=2")
+        assert r.status_code == 200
+        names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+        assert f"clip_{ids[1]}.mp4" in names and f"clip_{ids[2]}.mp4" in names and f"clip_{ids[0]}.mp4" not in names, names   # the two best
+        assert "Заголовок 1" in zipfile.ZipFile(io.BytesIO(r.content)).read(f"clip_{ids[1]}.txt").decode()
+        r2 = c.get(f"/api/clips-package?ids={ids[0]}")
+        assert r2.status_code == 200 and f"clip_{ids[0]}.mp4" in zipfile.ZipFile(io.BytesIO(r2.content)).namelist()
+        assert c.get("/api/clips-package?ids=999999").status_code == 404
+        print("ok: batch package zip")
+
+
+test_batch_package_zip()

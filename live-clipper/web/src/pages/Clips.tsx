@@ -301,6 +301,8 @@ export default function Clips() {
       {getProject() !== 0 && <button title="Собрать видео «Топ-5 моментов» из лучших клипов за сутки: формат списка набирает больше просмотров"
         className="h-8 rounded-lg border border-line px-3 text-xs font-medium text-muted hover:text-fg"
         onClick={async () => { try { await api(`/api/projects/${getProject()}/compilation`, { body: { n: 5, hours: 24 } }); toast("Подборка собирается, через 1–2 минуты появится в «Ждут решения»"); setTimeout(() => list.reload(), 90000); } catch (e) { toast((e as Error).message, "err"); } }}>Собрать Топ-5</button>}
+      {view === "review" && <a href="/api/clips-package?today=1&limit=20" download title="Скачать одним архивом лучшие готовые клипы за сутки с подписями для ручной загрузки в TikTok, пока автоматическая публикация не работает"
+        className="inline-flex h-8 items-center rounded-lg border border-line px-3 text-xs font-medium text-muted hover:text-fg">Скачать лучшие за сутки</a>}
       <button onClick={() => setFocus(!focus)} title="Только карточка клипа, без списка: листайте клавишами J и K"
         className={cx("h-8 rounded-lg border px-3 text-xs font-medium", focus ? "border-accent/60 bg-accent/10 text-accent" : "border-line text-muted hover:text-fg")}>быстрый режим</button>
       <button onClick={() => setClean(!clean)} title="Оценены ИИ-судьёй, без явных рисков (18+, реклама, мат, политика и т.п.)"
