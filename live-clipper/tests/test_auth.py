@@ -1748,6 +1748,15 @@ def test_video_log_reaches_the_judge():
             assert stages[:8] == ["cut", "video", "speech", "judge", "decision", "speech", "render", "outcome"], stages
             assert c2["subs"][0]["text"] == "ну это вообще да невероятно просто" and seen["spec_lines"] == ["ну это вообще да невероятно просто"]
             assert c2["meta"]["title"] == "Т2" and c2["edit"]["overlay"] == "Хук2", (c2["meta"], c2["edit"])
+            # the judge is unavailable (no money, outage): the clip is NOT passed unjudged
+            verdicts[0] = None
+            cid3 = a.store.add("x", m.start, m.end, 9.0)
+            a.store.update(cid3, project_id=a.default_project_id)
+            n_recog = len(recog)
+            asyncio.run(go(cid3, m))
+            c3 = a.store.clip(cid3)
+            assert c3["status"] == "expired" and "нет оценки судьи" in c3["error"], (c3["status"], c3["error"])
+            assert len(recog) == n_recog, "no heavy speech recognition for a clip that will not pass"
         finally:
             for k, v in saved.items():
                 setattr(app_mod, k, v)

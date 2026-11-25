@@ -681,7 +681,7 @@ class App:
             if ctx.get("want_context") and verdict.get("context"):
                 edit["context"] = verdict["context"]
             if verdict.get("trim"):
-                trim = (trim[0] + verdict["trim"]["start"], trim[0] + verdict["trim"]["end"])
+                trim = (trim[0] + verdict["trim"]["start"], min(trim[0] + verdict["trim"]["end"] + 1.0, src_dur))   # a second of air after the payoff: people kept marking clips as cut too early
                 edit.update(trim_start=round(trim[0], 2), trim_end=round(trim[1], 2), overlay=meta["overlay"])
             tz = teaser_at(judge_t0, verdict.get("hook_at"), trim) if cfg.cold_open else None
             if tz:
@@ -705,6 +705,8 @@ class App:
         self.store.update(clip_id, edit=edit, subs=lines, src_path=str(src), src_duration=round(src_dur, 2), safety=safety,
                           judge=verdict)
         skip = None if row["manual"] else self.skip_reason(verdict, cfg, row["score"])
+        if not skip and not verdict and not row["manual"] and (self.s.openai_api_key or self.s.openrouter_api_key):
+            skip = "нет оценки судьи (ИИ недоступен или исчерпан лимит): клип не пропускаем без неё"   # unjudged clips of the outage were mostly rated weak by people
         tr("decision", "Решение по оценке судьи", "reject" if skip else "pass", rule=skip or ("ручной клип: пороги не применяются" if row["manual"] else "пороги пройдены"),
            virality=(verdict or {}).get("virality"), need_virality=cfg.auto_skip_virality, hook=(verdict or {}).get("hook"), need_hook=cfg.min_hook)
         if shadow:
@@ -742,7 +744,7 @@ class App:
             self.store.update(clip_id, edit=edit)
         t_render = time.time()
         async with self.render_sem:
-            video = await render_clip(self.s, clip_dir, self.spec(self.store.clip(clip_id)))
+            video = await render_clip(self.cfg((self.store.clip(clip_id) or {}).get("project_id")), clip_dir, self.spec(self.store.clip(clip_id)))
         t["rendered"] = time.time()
         tr("render", "Видео собрано", None, seconds=round(time.time() - t_render, 1), layout=edit.get("layout") or self.profile(m.login).get("layout") or cfg.layout,
            cold_open=bool(edit.get("teaser")), muted_words=len(edit["mute"]), subtitle_lines=len(lines), blurred_banners=len(edit.get("blur") or []))
@@ -1005,7 +1007,7 @@ class App:
             self.store.update(clip_id, subs=lines, edit=e)
             c = self.store.clip(clip_id)
         async with self.render_sem:
-            await render_clip(self.s, Path(c["src_path"]).parent, self.spec(c))
+            await render_clip(self.cfg(c.get("project_id")), Path(c["src_path"]).parent, self.spec(c))
         status = "published" if self.store.row(
             "SELECT 1 FROM publications WHERE clip_id = ? AND status = 'done'", clip_id) else "ready"
         self.store.update(clip_id, status=status, version=(c["version"] or 1) + 1, updated_at=time.time(), error=None)
