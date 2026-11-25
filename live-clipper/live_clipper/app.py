@@ -1041,6 +1041,8 @@ class App:
                                  "OR src_path IS NOT NULL"):
             age = now - c["created_at"]
             keep = self.s.retention_published_hours if c["status"] == "published" else self.s.retention_hours
+            if keep < 48 and self.store.row("SELECT 1 AS x FROM publications WHERE clip_id = ? AND status IN ('queued', 'error', 'publishing')", c["id"]):
+                keep = 48   # a post that did not go out can still be retried: its file must not vanish while it waits
             if c["path"] and age > keep * 3600:
                 shutil.rmtree(Path(c["path"]).parent, ignore_errors=True)
                 self.store.update(c["id"], path=None, src_path=None)

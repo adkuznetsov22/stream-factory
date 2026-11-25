@@ -2366,3 +2366,28 @@ def test_stale_buffer_is_cleaned():
 
 
 test_stale_buffer_is_cleaned()
+
+
+def test_failed_post_keeps_its_file():
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        t = a.store.add_target(kind="tiktok_bridge", name="acc", config={"account_id": "A"}, project_id=a.default_project_id)
+        keep_dir, drop_dir = a.s.clips_dir / "keep", a.s.clips_dir / "drop"
+        for d in (keep_dir, drop_dir):
+            d.mkdir(parents=True)
+            (d / "clip.mp4").write_bytes(b"v")
+        old = time.time() - 20 * 3600
+        ids = []
+        for d in (keep_dir, drop_dir):
+            cid = a.store.add("x", 0, 1, 5.0)
+            a.store.update(cid, status="expired", path=str(d / "clip.mp4"), created_at=old)
+            ids.append(cid)
+        a.store.update_publication(a.store.add_publication(ids[0], t), status="error", error="failed")
+        a.cleanup()
+        assert (keep_dir / "clip.mp4").exists(), "a clip with a failed post is kept for retry"
+        assert not (drop_dir / "clip.mp4").exists(), "an ordinary old clip is still removed"
+        print("ok: failed post keeps its file")
+
+
+test_failed_post_keeps_its_file()
