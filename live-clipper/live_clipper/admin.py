@@ -113,6 +113,18 @@ def is_clean(r: dict) -> bool:
 KIND_LABELS = {"telegram": "Telegram", "vk": "VK", "youtube": "YouTube", "tiktok_bridge": "TikTok"}
 
 
+def clean_nan(x):
+    """JSON cannot carry NaN or infinity: an empty average anywhere in a report must not turn the whole page into a 500."""
+    import math
+    if isinstance(x, float):
+        return None if math.isnan(x) or math.isinf(x) else x
+    if isinstance(x, dict):
+        return {k: clean_nan(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [clean_nan(v) for v in x]
+    return x
+
+
 def create_api(app: "App") -> FastAPI:
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.store
@@ -1615,7 +1627,7 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
         hit = brain_cache.get(hours)
         if hit and time.time() - hit[0] < 30:
             return hit[1]
-        out = brain_compute(hours)
+        out = clean_nan(brain_compute(hours))
         brain_cache[hours] = (time.time(), out)
         return out
 

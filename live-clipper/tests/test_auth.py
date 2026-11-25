@@ -2324,3 +2324,13 @@ def test_facecam_borders_and_auto_flag():
 
 
 test_facecam_borders_and_auto_flag()
+
+
+def test_nan_does_not_break_reports():
+    from live_clipper.admin import clean_nan
+    got = clean_nan({"a": float("nan"), "b": [1.5, float("inf"), {"c": float("-inf")}], "d": 3})
+    assert got == {"a": None, "b": [1.5, None, {"c": None}], "d": 3}, got
+    print("ok: nan cleaned")
+
+
+test_nan_does_not_break_reports()
