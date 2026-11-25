@@ -2046,6 +2046,12 @@ def test_video_scan_finds_a_moment_without_chat():
             a.store.execute("UPDATE clips SET created_at = created_at - 3600")
             asyncio.run(a.scan_channel("pro"))
             assert len(a.store.rows("SELECT id FROM clips WHERE source = 'scan'")) == 1, "a weak look creates nothing"
+            a.s.scan_budget_day = 0.001
+            answers[0] = {"highlight": 90.0, "what": "ещё один", "at": 5.0, "cost": 0.005}
+            a.store.execute("UPDATE clips SET created_at = created_at - 3600")
+            asyncio.run(a.scan_channel("pro"))
+            assert len(a.store.rows("SELECT id FROM clips WHERE source = 'scan'")) == 1, "the daily scan budget is a hard stop"
+            a.s.scan_budget_day = 8.0
             st = c.get("/api/scan").json()
             assert st["logins"] == ["Pro"] and st["live"] == ["pro"] and st["found_today"] == 1 and st["usd_today"] in (0.01, 0.02), st
         finally:

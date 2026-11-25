@@ -117,7 +117,7 @@ async def scan(client: httpx.AsyncClient, s: Settings, video: Path, ctx: dict, n
     data = base64.b64encode(video.read_bytes()).decode()
     try:
         r = await client.post("https://openrouter.ai/api/v1/chat/completions", timeout=90, headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
-                              json={"model": s.video_model, "temperature": 0.1, "response_format": {"type": "json_object"},
+                              json={"model": s.scan_model or s.video_model, "temperature": 0.1, "response_format": {"type": "json_object"},
                                     "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "video_url", "video_url": {"url": f"data:video/mp4;base64,{data}"}}]}]})
         r.raise_for_status()
         body = r.json()

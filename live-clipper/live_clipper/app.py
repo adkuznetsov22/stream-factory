@@ -828,7 +828,7 @@ class App:
         end = ch.recorder.latest_wall - 1
         start = end - window - 10
         pid = ch.project_id
-        if self.over_ai_budget(pid):
+        if self.over_ai_budget(pid) or (self.scan_usd[1] == time.strftime("%Y-%m-%d", time.gmtime()) and self.scan_usd[0] >= self.s.scan_budget_day):
             return
         work = self.s.data_dir / "scan" / login
         shutil.rmtree(work, ignore_errors=True)
