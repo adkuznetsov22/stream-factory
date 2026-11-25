@@ -231,8 +231,8 @@ def create_api(app: "App") -> FastAPI:
                 err = "отменена в DeadSouls" if job["status"] == "cancelled" else f"{job.get('errorCode') or ''} {job.get('error') or 'ошибка'}"
                 store.update_publication(pub["id"], status="error", error=err[:500], done_at=time.time())
                 store.add_trace(pub["clip_id"], "publish", "DeadSouls не смог опубликовать", "error", target=pub["target_id"], job=str(job["id"]), error=err[:300])
-                if job["status"] == "failed":
-                    app.publisher.note_outcome(pub["target_id"], False, err)
+                if job["status"] == "failed" and app.s.publish_retries <= 0:
+                    app.publisher.note_outcome(pub["target_id"], False, err)   # with retries on, the pause is decided after the last attempt
         done = {int(i) for i in body.get("cancel_done") or []}
         pending = [i for i in kv_get("_bridge_cancel", []) if i not in done]
         mine = owned_accounts(named)

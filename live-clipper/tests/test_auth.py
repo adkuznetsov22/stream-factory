@@ -600,6 +600,7 @@ def test_bridge_reconcile_and_attempts():
         pub2 = queue_clip()
         job3 = c.get("/api/bridge/next", headers=H).json()["job"]
         c.post(f"/api/bridge/{pub2}/progress", headers=H, json={"job_id": "J10"})
+        a.s.publish_retries = 0   # this test checks the immediate pause logic; retries have their own test
         c.post("/api/bridge/state", headers=H, json={"accounts": [], "jobs": [{"id": "J10", "status": "failed", "errorCode": "start_failed"}]})
         row = a.store.row("SELECT status, error FROM publications WHERE id = ?", pub2)
         assert row["status"] == "error" and "start_failed" in row["error"], row
@@ -2429,3 +2430,48 @@ def test_batch_package_zip():
 
 
 test_batch_package_zip()
+
+
+def test_failed_post_is_verified_then_retried():
+    import asyncio
+    import time
+    from live_clipper import stats_sync
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        pid = a.default_project_id
+        t = a.store.add_target(kind="tiktok_bridge", name="TikTok acc", config={"account_id": "A"}, project_id=pid)
+        a.store.update_target(t, enabled=1, check_ok=1)
+        f = Path(tmp) / "c.mp4"; f.write_bytes(b"v")
+        a.s.retry_after_min = 0.0
+        mk = lambda attempts, title="Машина убита стример не сдаётся": (lambda cid: (a.store.update(cid, status="ready", project_id=pid, path=str(f), meta={"title": title, "description": ""}),
+            a.store.update_publication(a.store.add_publication(cid, t), status="error", error="job_failed Task failed in DeadSouls", done_at=time.time() - 60, attempts=attempts))[1])(a.store.add("x", 0, 1, 5.0))
+        mk(1)
+        asyncio.run(a.publisher.retry_failed())
+        row = a.store.row("SELECT status, error FROM publications ORDER BY id DESC LIMIT 1")
+        assert row["status"] == "queued" and row["error"] is None, "no provider: a failed first attempt is queued again"
+        assert a.store.target(t)["error_streak"] in (0, None), "the account is not paused by a failure that will be retried"
+        # attempts used up: final error, the account streak grows once
+        a.store.execute("DELETE FROM publications")
+        mk(3)
+        asyncio.run(a.publisher.retry_failed()); asyncio.run(a.publisher.retry_failed())
+        row = a.store.row("SELECT status, error FROM publications ORDER BY id DESC LIMIT 1")
+        assert row["status"] == "error" and "повторы исчерпаны" in row["error"], row
+        assert a.store.target(t)["error_streak"] == 1, "counted once, not on every pass"
+        # the post turns out to be on the profile: it is rescued, not published twice
+        a.store.execute("DELETE FROM publications")
+        pub = mk(1)
+        now = time.time()
+
+        class Fake:
+            def __init__(self, client, key): pass
+            async def videos(self, handle):
+                return [{"id": "9", "url": "https://www.tiktok.com/@acc/video/9", "desc": "Машина убита стример не сдаётся", "created": now - 30, "views": 5, "likes": 0, "comments": 0, "shares": 0}]
+        stats_sync.PROVIDERS["scrapecreators"] = Fake
+        a.s.stats_provider, a.s.stats_api_key = "scrapecreators", "k"
+        asyncio.run(a.publisher.retry_failed())
+        row = a.store.row("SELECT status, url FROM publications ORDER BY id DESC LIMIT 1")
+        assert row["status"] == "done" and row["url"].endswith("/video/9"), row
+        print("ok: failed post verified then retried")
+
+
+test_failed_post_is_verified_then_retried()

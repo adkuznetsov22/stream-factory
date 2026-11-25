@@ -141,6 +141,7 @@ class Monitor:
                     if now - ch.started > 120 and now - ch.recorder.latest_wall > 90:
                         self.alert(f"rec:{login}", f"Запись {login} не идёт больше 90 с (переподключаюсь)")
                 self.app.publisher.expire_stale()
+                await self.app.publisher.retry_failed()
                 d = self.disk()
                 if d["free_gb"] < 20:
                     self.alert("disk", f"Мало места: свободно {d['free_gb']} ГБ")

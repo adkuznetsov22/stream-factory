@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     youtube_privacy: str = "public"
     publish_paused: bool = False
     max_publish_age_min: int = 30
+    publish_retries: int = 2               # extra tries after a DeadSouls failure: first the profile is checked (the post may have gone out), then the clip is queued again
+    retry_after_min: float = 8
 
     # Retention: rendered clips are deleted after N hours (published ones are kept longer)
     retention_hours: float = 12
@@ -155,7 +157,7 @@ EDITABLE = [
     "game_name", "language", "whitelist_any_game", "auto_discover", "min_viewers",
     "max_streams", "trigger_score", "cooldown", "warmup_seconds", "reaction_delay", "clip_before", "clip_after",
     "layout", "subtitles", "mask_subtitles", "hashtags", "openrouter_api_key", "openrouter_model", "judge_model", "openai_api_key", "openai_judge_model", "model_trigger", "train_hours", "publish_paused",
-    "max_publish_age_min", "retention_hours", "retention_published_hours", "retention_source_hours", "alerts_chat_id",
+    "max_publish_age_min", "publish_retries", "retry_after_min", "retention_hours", "retention_published_hours", "retention_source_hours", "alerts_chat_id",
     "dedup_window", "source_padding", "buffer_seconds", "max_targets_per_clip", "clip_stagger_min", "review_ttl_min", "max_render_queue_sec", "auto_skip_virality", "trust_detector_score", "short_ab", "question_ab", "video_credit", "credit_ab", "no_official_auto", "usd_rub", "process_min_score", "min_speech_words", "min_hook", "cold_open", "sfx", "review_previews", "shadow_rate", "retention_review_hours", "video_judge", "video_model", "scan_logins", "scan_model", "scan_budget_day", "scan_interval_s", "scan_min_score", "digest_hour", "topclips", "topclips_min_views", "topclips_per_run", "topclips_interval_min", "stats_provider", "stats_api_key", "stats_interval_min", "stats_days", "stats_daily_cap",
 ]
 SECRET_FIELDS = {"openai_api_key", "openrouter_api_key", "stats_api_key", "bot_token", "access_token", "client_secret", "refresh_token"}
