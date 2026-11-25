@@ -2443,6 +2443,7 @@ def test_failed_post_is_verified_then_retried():
         a.store.update_target(t, enabled=1, check_ok=1)
         f = Path(tmp) / "c.mp4"; f.write_bytes(b"v")
         a.s.retry_after_min = 0.0
+        a.s.publish_retries = 2
         mk = lambda attempts, title="Машина убита стример не сдаётся": (lambda cid: (a.store.update(cid, status="ready", project_id=pid, path=str(f), meta={"title": title, "description": ""}),
             a.store.update_publication(a.store.add_publication(cid, t), status="error", error="job_failed Task failed in DeadSouls", done_at=time.time() - 60, attempts=attempts))[1])(a.store.add("x", 0, 1, 5.0))
         mk(1)
@@ -2471,6 +2472,15 @@ def test_failed_post_is_verified_then_retried():
         asyncio.run(a.publisher.retry_failed())
         row = a.store.row("SELECT status, url FROM publications ORDER BY id DESC LIMIT 1")
         assert row["status"] == "done" and row["url"].endswith("/video/9"), row
+        # retries off (the production setting): a missing post is a final failure, counted once, never published twice
+        a.s.stats_provider, a.s.stats_api_key = "", None
+        a.s.publish_retries = 0
+        a.store.execute("DELETE FROM publications")
+        a.store.update_target(t, error_streak=0)
+        mk(1)
+        asyncio.run(a.publisher.retry_failed()); asyncio.run(a.publisher.retry_failed())
+        row = a.store.row("SELECT status, error FROM publications ORDER BY id DESC LIMIT 1")
+        assert row["status"] == "error" and "[проверено]" in row["error"] and a.store.target(t)["error_streak"] == 1, (row, a.store.target(t)["error_streak"])
         print("ok: failed post verified then retried")
 
 

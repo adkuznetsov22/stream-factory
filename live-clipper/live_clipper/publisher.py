@@ -182,15 +182,14 @@ class Publisher:
                 self.app.monitor.alert(f"bridge:{bid}", f"Мост DeadSouls{who} не на связи, в очереди публикаций: {n}. Запущен ли мост и открыт ли DeadSouls на этом компьютере?")
 
     async def retry_failed(self):
-        """DeadSouls fails tasks at random (and sometimes the post did go out). After a pause the profile is checked first; only if the post is not there is the clip
-        queued again, one account at a time, up to `publish_retries` extra attempts. The account is paused only when the attempts are used up."""
+        """A DeadSouls "job_failed" is not a verdict: the post often did go out (the phone could not close TikTok's "turn on notifications" window afterwards).
+        After a pause the account's profile is checked: a found post counts as published; only then, if it is not there, the clip is queued again (while attempts
+        remain) or the failure is final and counts towards pausing the account. One account at a time."""
         s = self.app.s
-        if s.publish_retries <= 0:
-            return
         now = time.time()
         rows = self.store.rows(
             "SELECT p.id, p.clip_id, p.target_id, p.attempts, p.error, c.path FROM publications p JOIN clips c ON c.id = p.clip_id WHERE p.status = 'error' "
-            "AND p.error LIKE '%job_failed%' AND p.error NOT LIKE '%повторы исчерпаны%' AND p.done_at IS NOT NULL AND p.done_at < ? AND p.done_at > ? ORDER BY p.id",
+            "AND p.error LIKE '%job_failed%' AND p.error NOT LIKE '%повторы исчерпаны%' AND p.error NOT LIKE '%[проверено]%' AND p.done_at IS NOT NULL AND p.done_at < ? AND p.done_at > ? ORDER BY p.id",
             now - s.retry_after_min * 60, now - 6 * 3600)
         seen = set()
         for p in rows:
@@ -198,17 +197,17 @@ class Publisher:
             if not t or t["id"] in seen:
                 continue
             seen.add(t["id"])
-            if (p["attempts"] or 0) >= 1 + s.publish_retries or not p["path"] or not Path(p["path"]).exists():
-                self.store.update_publication(p["id"], error=f"{p['error']} (повторы исчерпаны)"[:500])
-                self.note_outcome(t["id"], False, p["error"])
-                continue
             if self.app.stats.provider():
                 try:
                     await self.app.stats.sync_target(t)
                 except Exception:
-                    log.debug("проверка профиля перед повтором не удалась", exc_info=True)
+                    log.debug("проверка профиля после сбоя не удалась", exc_info=True)
                 if self.store.row("SELECT status FROM publications WHERE id = ?", p["id"])["status"] != "error":
                     continue   # the post was found on the profile: it did go out
+            if (p["attempts"] or 0) >= 1 + max(s.publish_retries, 0) or not p["path"] or not Path(p["path"]).exists():
+                self.store.update_publication(p["id"], error=f"{p['error']} [проверено] поста в профиле нет, повторы исчерпаны"[:500])
+                self.note_outcome(t["id"], False, p["error"])
+                continue
             self.store.update_publication(p["id"], status="queued", error=None)
             self.store.add_trace(p["clip_id"], "publish", f"Повтор публикации {(p['attempts'] or 0) + 1} из {1 + s.publish_retries}: поста в профиле нет", "queue", target=t["id"])
 

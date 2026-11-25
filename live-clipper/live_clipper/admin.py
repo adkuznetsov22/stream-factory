@@ -231,8 +231,10 @@ def create_api(app: "App") -> FastAPI:
                 err = "отменена в DeadSouls" if job["status"] == "cancelled" else f"{job.get('errorCode') or ''} {job.get('error') or 'ошибка'}"
                 store.update_publication(pub["id"], status="error", error=err[:500], done_at=time.time())
                 store.add_trace(pub["clip_id"], "publish", "DeadSouls не смог опубликовать", "error", target=pub["target_id"], job=str(job["id"]), error=err[:300])
-                if job["status"] == "failed" and app.s.publish_retries <= 0:
-                    app.publisher.note_outcome(pub["target_id"], False, err)   # with retries on, the pause is decided after the last attempt
+                if job["status"] == "failed" and job.get("errorCode") != "job_failed":
+                    app.publisher.note_outcome(pub["target_id"], False, err)
+                # "job_failed" is DeadSouls' generic answer, and the post often did go out (it cannot close TikTok's "turn on notifications" window after publishing):
+                # the outcome is decided after the profile check, see Publisher.retry_failed
         done = {int(i) for i in body.get("cancel_done") or []}
         pending = [i for i in kv_get("_bridge_cancel", []) if i not in done]
         mine = owned_accounts(named)

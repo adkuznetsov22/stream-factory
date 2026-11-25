@@ -85,8 +85,8 @@ class Settings(BaseSettings):
     youtube_privacy: str = "public"
     publish_paused: bool = False
     max_publish_age_min: int = 30
-    publish_retries: int = 2               # extra tries after a DeadSouls failure: first the profile is checked (the post may have gone out), then the clip is queued again
-    retry_after_min: float = 8
+    publish_retries: int = 0               # extra tries after a DeadSouls failure: first the profile is checked (the post may have gone out), then the clip is queued again
+    retry_after_min: float = 15
 
     # Retention: rendered clips are deleted after N hours (published ones are kept longer)
     retention_hours: float = 12
