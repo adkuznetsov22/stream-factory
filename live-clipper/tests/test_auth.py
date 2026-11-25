@@ -1474,6 +1474,16 @@ def test_bridge_script_does_not_block_on_scheduled_jobs():
     with contextlib.redirect_stdout(buf):
         b.heartbeat([])
     assert "итог задачи agent_api_x" in buf.getvalue() and "Task failed in DeadSouls" in buf.getvalue() and "agent_api_x" not in b.TRACK
+    # immediate tasks: the next one waits until the previous one finishes (BRIDGE_PARALLEL=1), scheduled ones never hold the line
+    b.TRACK.clear()
+    states = {"status": "running"}
+    b.deadsouls = lambda method, path, **kw: {"jobs": [{"id": "now1", "status": states["status"]}, {"id": "later1", "status": "scheduled"}]} if path == "/jobs" else {}
+    b.TRACK["now1"] = {"clip_id": 1, "target": "a"}
+    b.TRACK["later1"] = {"clip_id": 2, "target": "b", "run_at": "2099-01-01T10:00:00Z"}
+    assert b.running_now() == 1, "one immediate task is running; the scheduled one does not count"
+    states["status"] = "done"
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert b.running_now() == 0 and "now1" not in b.TRACK and "later1" in b.TRACK
     print("ok: bridge does not block on scheduled jobs")
 
 

@@ -83,6 +83,7 @@ def upload_video(path: Path) -> str:
 
 WAIT = os.environ.get("BRIDGE_WAIT") == "1"   # 1 = old behaviour: block until DeadSouls finishes each task
 TRACK: dict = {}   # task id -> job, so that the final state is printed once; the panel finalises the publication itself
+PARALLEL = int(os.environ.get("BRIDGE_PARALLEL", "1"))   # tasks that run at the same time; phones handle one task at once, a burst makes DeadSouls fail them
 RETRYABLE = ("HTTP 503", "HTTP 403", "Connection refused", "timed out")
 
 
@@ -118,6 +119,23 @@ def run_job(job: dict) -> dict:
     return {"ok": False, "job_id": created["id"], "error": "DeadSouls не завершил задачу вовремя"}
 
 
+def settle(jobs: list[dict]) -> int:
+    """Print the final state of finished tasks once; returns how many immediate (not scheduled for later) tasks are still running."""
+    for j in jobs:
+        if j.get("id") in TRACK and j.get("status") in ("done", "failed", "cancelled"):
+            job = TRACK.pop(j["id"])
+            print(f"   итог задачи {j['id']} (клип #{job['clip_id']} → {job['target']}): {j.get('status')}"
+                  + ("" if j.get("status") == "done" else " " + json.dumps(j, ensure_ascii=False)[:1500]))
+    return sum(1 for job in TRACK.values() if not job.get("run_at"))
+
+
+def running_now() -> int:
+    try:
+        return settle((deadsouls("GET", "/jobs") or {}).get("jobs", []))
+    except Exception:
+        return sum(1 for job in TRACK.values() if not job.get("run_at"))
+
+
 def heartbeat(cancel_done: list[int]) -> list[dict]:
     """Tell the panel the bridge is alive (accounts and DeadSouls health) and fetch pending cancel requests."""
     try:
@@ -127,11 +145,7 @@ def heartbeat(cancel_done: list[int]) -> list[dict]:
         jobs = (deadsouls("GET", "/jobs") or {}).get("jobs", [])
     except Exception as e:
         accounts, health, jobs = [], {"error": str(e)[:200]}, []
-    for j in jobs:
-        if j.get("id") in TRACK and j.get("status") in ("done", "failed", "cancelled"):
-            job = TRACK.pop(j["id"])
-            print(f"   итог задачи {j['id']} (клип #{job['clip_id']} → {job['target']}): {j.get('status')}"
-                  + ("" if j.get("status") == "done" else " " + json.dumps(j, ensure_ascii=False)[:1500]))
+    settle(jobs)
     slim = [{"id": j.get("id"), "status": j.get("status"), "errorCode": j.get("errorCode"), "error": j.get("error")} for j in jobs]
     return panel("POST", "/api/bridge/state", {"bridge_id": BRIDGE_ID, "accounts": accounts, "health": health, "jobs": slim, "cancel_done": cancel_done}).get("cancel", [])
 
@@ -154,6 +168,9 @@ def main() -> int:
                         print("отмена не удалась:", e)
                     cancelled.append(item["pub_id"])
                 cancelled = cancelled[-50:]
+            if not WAIT and PARALLEL > 0 and TRACK and running_now() >= PARALLEL:
+                time.sleep(POLL_SEC)   # the previous task is still on the phone: do not start another one on top of it
+                continue
             job = panel("GET", "/api/bridge/next")["job"]
             if not job:
                 time.sleep(POLL_SEC)
