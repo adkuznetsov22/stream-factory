@@ -185,29 +185,40 @@ class App:
             self.store.upsert_streamer(login, facecam=rect, layout="facecam")
         self.store.set_settings({"_streamers_migrated": True})
 
-    async def ensure_facecam(self, login: str, src: Path, at: float):
-        """Without a marked webcam the layout shows slivers of it at the frame edges: find it once a week from a real frame."""
-        if self.profile(login).get("facecam"):
+    async def ensure_facecam(self, login: str, src: Path, at: float, span: tuple[float, float] | None = None):
+        """Without a marked webcam the layout shows slivers of it at the frame edges: find it once a week, from several frames of the real stream.
+        The rectangle comes from the overlay's own borders; the face-only guess is kept for small cams and never switches the layout by itself."""
+        if self.profile(login).get("facecam") and not self.profile(login).get("facecam_auto"):
             return
         probes = self.store.get_settings().get("_facecam_probe") or {}
         if time.time() - probes.get(login, 0) < 7 * 86400:
             return
         probes[login] = time.time()
         self.store.set_settings({"_facecam_probe": probes})
+        frames = []
         try:
-            from .facecam import detect_facecam
-            frame = src.parent / "probe.jpg"
-            await grab_frame(src, frame, 960, at)
-            rect = await asyncio.to_thread(detect_facecam, frame)
-            frame.unlink(missing_ok=True)
+            from .facecam import detect_facecam, detect_facecam_multi
+            times = [at] if not span else [span[0] + (span[1] - span[0]) * f for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+            for i, t in enumerate(times):
+                frame = src.parent / f"probe{i}.jpg"
+                await grab_frame(src, frame, 960, max(t, 0.0))
+                frames.append(frame)
+            rect = await asyncio.to_thread(detect_facecam_multi, frames)
+            sure = bool(rect)
+            if not rect:
+                rect = await asyncio.to_thread(detect_facecam, frames[len(frames) // 2])
+                if rect and rect[2] >= 0.22:
+                    rect = None   # a big guess without borders is exactly the crop that cuts the match in half
         except Exception:
             log.warning("поиск вебки %s не удался", login, exc_info=True)
             return
+        finally:
+            for f in frames:
+                f.unlink(missing_ok=True)
         if rect:
-            big = rect[2] >= 0.22
-            self.store.upsert_streamer(login, facecam=rect, **({"layout": "facecam"} if big else {}))
+            self.store.upsert_streamer(login, facecam=rect, facecam_auto=1, **({"layout": "facecam"} if sure and rect[2] >= 0.22 else {}))
             self.reload_profiles()
-            log.info("вебка %s найдена автоматически: %s", login, rect)
+            log.info("вебка %s найдена автоматически (%s): %s", login, "по границам" if sure else "по лицу", rect)
 
     def reload_profiles(self):
         self.profiles = {p["login"]: p for p in self.store.streamers()}
@@ -581,7 +592,7 @@ class App:
                 return
             else:
                 notes["black_kept"] = "в записи есть чёрный экран, но клип ручной: оставлен как есть"
-        await self.ensure_facecam(m.login, src, (trim[0] + trim[1]) / 2)
+        await self.ensure_facecam(m.login, src, (trim[0] + trim[1]) / 2, trim)
         st0 = st = ch.stream
         hint = f"{st0.title}. " + ", ".join(ctx["glossary"].split(", ")[:40]) if ctx["glossary"] else (st0.title or "")
         allowed = {w.lower() for w in re.findall(r"[A-Za-z0-9.+-]+", ctx["glossary"] + " " + (st0.title or "") + " gta ps5 fps dlss pc vi")}

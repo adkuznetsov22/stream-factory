@@ -1157,7 +1157,8 @@ def test_auto_facecam_probe():
             calls.append(at)
             out.write_bytes(b"x")
         app_mod.grab_frame = fake_grab
-        facecam.detect_facecam = lambda image: [0.0, 0.0, 0.3, 0.3]
+        facecam.detect_facecam = lambda image: None
+        facecam.detect_facecam_multi = lambda images: [0.0, 0.0, 0.3, 0.3]   # confident: the overlay's own borders were found
         src = Path(tmp) / "src.ts"
         src.write_bytes(b"s")
         asyncio.run(a.ensure_facecam("nick", src, 12.0))
@@ -1165,10 +1166,15 @@ def test_auto_facecam_probe():
         assert p["facecam"] == [0.0, 0.0, 0.3, 0.3] and p["layout"] == "facecam" and calls == [12.0], (p, calls)
         asyncio.run(a.ensure_facecam("nick", src, 12.0))
         assert calls == [12.0], "known webcam: no second probe"
+        facecam.detect_facecam_multi = lambda images: None
+        facecam.detect_facecam = lambda image: [0.0, 0.0, 0.3, 0.3]
+        asyncio.run(a.ensure_facecam("guess", src, 4.0))
+        assert not (a.store.streamer("guess") or {}).get("facecam"), "a big face-only guess is dropped: it is the crop that cut the match in half"
+        calls.remove(4.0)
         facecam.detect_facecam = lambda image: [0.0, 0.5, 0.14, 0.14]
         asyncio.run(a.ensure_facecam("small", src, 3.0))
         sm = a.store.streamer("small")
-        assert sm["facecam"] == [0.0, 0.5, 0.14, 0.14] and not sm["layout"], "a tiny webcam would be blown up 6x: keep the rect, not the layout"
+        assert sm["facecam"] == [0.0, 0.5, 0.14, 0.14] and not sm["layout"] and sm["facecam_auto"] == 1, "a tiny webcam would be blown up 6x: keep the rect, not the layout"
         calls.remove(3.0)
         facecam.detect_facecam = lambda image: None
         asyncio.run(a.ensure_facecam("other", src, 5.0))
@@ -2285,3 +2291,30 @@ def test_question_experiment():
 
 
 test_question_experiment()
+
+
+def test_facecam_borders_and_auto_flag():
+    try:
+        import numpy as np
+        from live_clipper import facecam
+    except ImportError:
+        print("skip: no numpy")
+        return
+    h, w = 540, 960
+    edges = np.zeros((h, w), dtype=bool)
+    edges[20:140, 12] = edges[20:140, 230] = True    # left and right borders of a webcam overlay
+    edges[20, 12:231] = edges[140, 12:231] = True    # top and bottom
+    face = (70.0, 40.0, 60.0, 60.0)
+    assert facecam._border(edges, face, "left", w, h) == 12 and facecam._border(edges, face, "right", w, h) == 230
+    assert facecam._border(edges, face, "up", w, h) == 20 and facecam._border(edges, face, "down", w, h) == 140
+    assert facecam._border(np.zeros((h, w), dtype=bool), face, "left", w, h) is None, "no border, no guess"
+    with tempfile.TemporaryDirectory() as tmp:
+        a, c = make(tmp)
+        a.store.upsert_streamer("nick", facecam=[0.0, 0.0, 0.25, 0.25], facecam_auto=1)
+        a.store.upsert_streamer("manual", facecam=[0.0, 0.0, 0.25, 0.25], facecam_auto=0)
+        a.reload_profiles()
+        assert a.profile("nick")["facecam_auto"] == 1 and a.profile("manual")["facecam_auto"] == 0
+        print("ok: facecam borders and auto flag")
+
+
+test_facecam_borders_and_auto_flag()

@@ -4,7 +4,7 @@ import { api, ago, getProject, num, useApi } from "../api";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Segmented, Select, useAction } from "../ui";
 import { Tags } from "./Settings";
 
-type S = { login: string; display_name: string | null; avatar: string | null; list: string; layout: string; facecam: number[] | null; sensitivity: number;
+type S = { login: string; display_name: string | null; avatar: string | null; list: string; layout: string; facecam: number[] | null; facecam_auto?: number | null; sensitivity: number;
   hashtags: string[] | null; projects: { id: number; name: string; list: string }[]; live: boolean; viewers: number | null; title: string | null; last_live_at: number | null; has_preview: boolean; stats: { clips: number; published: number; avg_score: number | null } };
 
 function FacecamPicker({ s, onSave }: { s: S; onSave: (rect: number[] | null) => void }) {
@@ -61,7 +61,7 @@ export default function Streamers() {
             <td>{s.live ? <div><Badge tone="err">● в эфире · {num(s.viewers)}</Badge><div className="mt-1 max-w-56 truncate text-xs text-muted">{s.title}</div></div> : <span className="text-xs text-muted">был {ago(s.last_live_at)}</span>}</td>
             <td className="text-xs">{s.stats.clips} клипов · {s.stats.published} опубл.{s.stats.avg_score != null && <div className="text-muted">средний балл {s.stats.avg_score}</div>}</td>
             <td className="text-xs">{s.layout === "facecam" ? "вебка сверху" : s.layout === "full" ? "на весь экран" : s.layout === "blur" ? "размытый фон" : s.layout === "wide" ? "игра целиком" : "по умолчанию"}
-              <div>{s.facecam ? <Badge tone="ok">вебка отмечена</Badge> : <Badge>вебка не отмечена</Badge>}</div></td>
+              <div>{s.facecam ? (s.facecam_auto ? <Badge tone="warn" title="Найдена автоматически: откройте и проверьте, что рамка совпадает с вебкой">вебка: авто, проверьте</Badge> : <Badge tone="ok">вебка отмечена</Badge>) : <Badge>вебка не отмечена</Badge>}</div></td>
             <td className="text-xs">×{s.sensitivity ?? 1}</td>
             <td className="pr-4"><div className="flex justify-end gap-1">
               {tab !== "white" && <Button size="sm" loading={busy === s.login} onClick={() => put(s.login, { list: "white" }, "В белом списке")}>в белый</Button>}

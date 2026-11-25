@@ -60,7 +60,7 @@ COLUMNS = {
                 "check_message": "TEXT", "check_ok": "INTEGER", "policy": "TEXT", "project_id": "INTEGER",
                 "acct_state": "TEXT DEFAULT 'new'", "note": "TEXT", "error_streak": "INTEGER DEFAULT 0",
                 "autonomy": "TEXT DEFAULT 'suggest'", "rubric": "TEXT", "exp_group": "TEXT", "lang": "TEXT DEFAULT 'ru'"},
-    "streamers": {"project_id": "INTEGER"},
+    "streamers": {"project_id": "INTEGER", "facecam_auto": "INTEGER"},
     "projects": {"profile": "TEXT", "overrides": "TEXT", "goal_views_day": "INTEGER", "ai_budget_day": "REAL", "fixed_cost_month": "REAL", "client_name": "TEXT", "report_token": "TEXT"},
     "publications": {"posted_at": "REAL", "post_id": "TEXT", "remote": "TEXT", "views": "INTEGER", "views_at": "REAL", "deleted": "INTEGER DEFAULT 0", "scheduled_at": "REAL", "attempts": "INTEGER DEFAULT 0", "variant": "INTEGER DEFAULT 0"},
 }

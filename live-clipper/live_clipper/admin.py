@@ -1432,6 +1432,7 @@ table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6
             if fc is not None and (len(fc) != 4 or not all(0 <= float(v) <= 1 for v in fc)):
                 raise HTTPException(400, "facecam: [x, y, w, h] в долях кадра")
             fields["facecam"] = [round(float(v), 4) for v in fc] if fc else None
+            fields["facecam_auto"] = 0   # a person marked it: the automatic search never overwrites it
         if "project_id" in body:
             if not store.project(int(body["project_id"])):
                 raise HTTPException(400, "проект не найден")
